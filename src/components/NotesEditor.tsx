@@ -2,7 +2,7 @@
 // (headings, lists, quotes, bold, italic, struck, underlined, links, places) and
 // is kept as markdown (lib/markdown). Selecting text brings up a bar with the
 // formatting; a place turns the selection into a pill that opens Google Maps.
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { blockLine, htmlToBlocks, htmlToNotes, locationLink, notesToHtml, PIN_SVG, safeLink, type Block, type BlockType } from "../lib/markdown";
 import { isMobile, openExternal } from "../lib/platform";
@@ -99,13 +99,42 @@ function renumber(blocks: Block[]): Block[] {
   });
 }
 
+/** One step of the editor's own history: what it said, and where the selection was. */
+interface Step {
+  md: string;
+  sel: { a: number; b: number } | null;
+}
+
+/** The place pill a collapsed caret sits right next to (only zero-width spaces between), if any. */
+function pillBeside(root: HTMLElement, backward: boolean): HTMLElement | null {
+  const sel = getSelection();
+  if (!sel || !sel.rangeCount || !sel.isCollapsed) return null;
+  let node: Node | null = sel.anchorNode;
+  const off = sel.anchorOffset;
+  if (!node || !root.contains(node)) return null;
+  const blank = (s: string) => s.replace(/\u200b/g, "") === "";
+  let sib: Node | null;
+  if (node.nodeType === Node.TEXT_NODE) {
+    const t = node.textContent ?? "";
+    if (!blank(backward ? t.slice(0, off) : t.slice(off))) return null;
+    sib = backward ? node.previousSibling : node.nextSibling;
+  } else {
+    sib = backward ? node.childNodes[off - 1] ?? null : node.childNodes[off] ?? null;
+  }
+  while (sib && sib.nodeType === Node.TEXT_NODE && blank(sib.textContent ?? "")) sib = backward ? sib.previousSibling : sib.nextSibling;
+  return sib instanceof HTMLElement && sib.classList.contains("loc-pill") ? sib : null;
+}
+
 export function NotesEditor({ draft, placeholder, className = "" }: { draft: NotesDraft; placeholder: string; className?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   // The description the editor shows right now (so its own changes are not drawn again).
   const shown = useRef<string | null>(null);
   const shownFor = useRef<string | null>(null);
   const [empty, setEmpty] = useState(!draft.value);
+  const [focused, setFocused] = useState(false);
   const id = draft["data-draft"];
+  // Its own undo history: the browser's own does not survive the redrawing that formatting does.
+  const hist = useRef<{ steps: Step[]; i: number; at: number; typing: boolean }>({ steps: [{ md: draft.value, sel: null }], i: 0, at: 0, typing: false });
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -114,19 +143,59 @@ export function NotesEditor({ draft, placeholder, className = "" }: { draft: Not
     // While being written in, what comes back from saving is what it shows already.
     if (document.activeElement === el && shownFor.current === id && shown.current !== null) return;
     el.innerHTML = notesToHtml(draft.value);
+    // Another task, or a change from elsewhere: a fresh history.
+    hist.current = { steps: [{ md: draft.value, sel: null }], i: 0, at: 0, typing: false };
     shown.current = draft.value;
     shownFor.current = id;
     setEmpty(!draft.value);
   }, [draft.value, id]);
 
-  const changed = () => {
+  const record = (kind: "typing" | "format", md: string) => {
+    const el = ref.current;
+    const h = hist.current;
+    const sel = el ? saveSelection(el) : null;
+    if (h.steps[h.i].md === md) {
+      h.steps[h.i].sel = sel;
+      return;
+    }
+    h.steps = h.steps.slice(0, h.i + 1);
+    // Typing without a pause is one step.
+    if (kind === "typing" && h.typing && h.i > 0 && Date.now() - h.at < 900) h.steps[h.i] = { md, sel };
+    else {
+      h.steps.push({ md, sel });
+      if (h.steps.length > 200) h.steps.shift();
+      h.i = h.steps.length - 1;
+    }
+    h.typing = kind === "typing";
+    h.at = Date.now();
+  };
+
+  const changed = (kind: "typing" | "format" = "typing") => {
     const el = ref.current;
     if (!el) return;
     const md = htmlToNotes(el);
     setEmpty(!md && !el.querySelector("li, h1, h2, h3, blockquote, .loc-pill"));
     if (md === shown.current) return;
+    record(kind, md);
     shown.current = md;
     draft.onChange({ target: { value: md } });
+  };
+
+  /** Back (or forward again) through the history. */
+  const travel = (dir: -1 | 1) => {
+    const el = ref.current;
+    const h = hist.current;
+    const k = h.i + dir;
+    if (!el || k < 0 || k >= h.steps.length) return;
+    // What was typed just before an undo is its own step to come back to.
+    h.i = k;
+    h.typing = false;
+    const step = h.steps[k];
+    el.innerHTML = notesToHtml(step.md);
+    if (document.activeElement === el) restoreSelection(el, step.sel ?? { a: el.textContent?.length ?? 0, b: el.textContent?.length ?? 0 });
+    shown.current = step.md;
+    setEmpty(!step.md);
+    draft.onChange({ target: { value: step.md } });
   };
 
   /** Redraws the lines from their markdown (after a change of line kinds), keeping the selection. */
@@ -136,7 +205,7 @@ export function NotesEditor({ draft, placeholder, className = "" }: { draft: Not
     const sel = saveSelection(el);
     el.innerHTML = notesToHtml(renumber(blocks).map(blockLine).join("\n"));
     restoreSelection(el, sel);
-    changed();
+    changed("format");
   };
 
   const setBlock = (type: BlockType) => {
@@ -149,7 +218,9 @@ export function NotesEditor({ draft, placeholder, className = "" }: { draft: Not
     restoreSelection(el, sel);
     const range = getSelection()?.rangeCount ? getSelection()!.getRangeAt(0) : null;
     const lines = lineElements(el);
-    const picked = lines.map((l, k) => (range && range.intersectsNode(l) ? k : -1)).filter((k) => k >= 0 && k < blocks.length);
+    const picked = lines
+      .map((l, k) => (range && (range.intersectsNode(l) || l.contains(range.startContainer)) ? k : -1))
+      .filter((k) => k >= 0 && k < blocks.length);
     if (!picked.length) return;
     // Lists and quotes toggle off when every picked line is one already.
     const off = (type === "ul" || type === "ol" || type === "quote") && picked.every((k) => blocks[k].type === type);
@@ -159,7 +230,7 @@ export function NotesEditor({ draft, placeholder, className = "" }: { draft: Not
 
   const inline = (cmd: "bold" | "italic" | "strikeThrough" | "underline") => {
     document.execCommand(cmd);
-    changed();
+    changed("format");
   };
 
   const link = (href: string | null, range: Range | null) => {
@@ -171,7 +242,26 @@ export function NotesEditor({ draft, placeholder, className = "" }: { draft: Not
     sel?.addRange(range);
     if (href) document.execCommand("createLink", false, href);
     else document.execCommand("unlink");
-    changed();
+    changed("format");
+  };
+
+  /** Takes a place out, with the zero-width space that held the caret beside it. */
+  const removePill = (pill: HTMLElement) => {
+    const el = ref.current;
+    if (!el) return;
+    const before = pill.previousSibling;
+    const after = pill.nextSibling;
+    const r = document.createRange();
+    if (after?.nodeType === Node.TEXT_NODE) {
+      (after as Text).data = (after as Text).data.replace(/^\u200b+/, "");
+      r.setStart(after, 0);
+    } else if (before?.nodeType === Node.TEXT_NODE) r.setStart(before, (before as Text).length);
+    else r.setStartBefore(pill);
+    pill.remove();
+    const sel = getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(r);
+    changed("format");
   };
 
   /** The selection becomes a place (or, where it holds places, plain text again). */
@@ -184,7 +274,7 @@ export function NotesEditor({ draft, placeholder, className = "" }: { draft: Not
     if (pills.length) {
       for (const p of pills) p.replaceWith(document.createTextNode(p.textContent ?? ""));
       el.normalize();
-      return changed();
+      return changed("format");
     }
     const text = range.toString().replace(/\s+/g, " ").trim();
     if (!text) return;
@@ -206,9 +296,43 @@ export function NotesEditor({ draft, placeholder, className = "" }: { draft: Not
     r.setStart(after, spaced ? 0 : 1);
     sel.removeAllRanges();
     sel.addRange(r);
-    changed();
+    changed("format");
   };
 
+  // Native input events: undo and redo from the system (the Edit menu, iOS), and a place that a
+  // Backspace or Delete right beside it takes out whole.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const onBefore = (e: InputEvent) => {
+      if (e.inputType === "historyUndo" || e.inputType === "historyRedo") {
+        e.preventDefault();
+        travel(e.inputType === "historyUndo" ? -1 : 1);
+        return;
+      }
+      if (e.inputType === "deleteContentBackward" || e.inputType === "deleteContentForward") {
+        const pill = pillBeside(el, e.inputType === "deleteContentBackward");
+        if (pill) {
+          e.preventDefault();
+          removePill(pill);
+        }
+      }
+    };
+    // A place shows as picked while the selection holds it.
+    const onSel = () => {
+      const sel = getSelection();
+      const r = sel && sel.rangeCount && !sel.isCollapsed && el.contains(sel.anchorNode) ? sel.getRangeAt(0) : null;
+      for (const p of el.querySelectorAll<HTMLElement>(".loc-pill")) p.classList.toggle("is-picked", !!r && r.intersectsNode(p));
+    };
+    el.addEventListener("beforeinput", onBefore);
+    document.addEventListener("selectionchange", onSel);
+    return () => {
+      el.removeEventListener("beforeinput", onBefore);
+      document.removeEventListener("selectionchange", onSel);
+    };
+  });
+
+  const actions: FormatActions = { onBlock: setBlock, onInline: inline, onLink: link, onPlace: place, onUndo: () => travel(-1), onRedo: () => travel(1) };
   return (
     <>
       <div
@@ -222,9 +346,11 @@ export function NotesEditor({ draft, placeholder, className = "" }: { draft: Not
         data-placeholder={placeholder}
         data-draft={id}
         spellCheck
-        onInput={changed}
+        onInput={() => changed("typing")}
+        onFocus={() => setFocused(true)}
         onBlur={() => {
-          changed();
+          setFocused(false);
+          changed("typing");
           draft.onBlur();
         }}
         onPaste={(e) => {
@@ -240,28 +366,76 @@ export function NotesEditor({ draft, placeholder, className = "" }: { draft: Not
           const t = e.target as HTMLElement;
           const pill = t.closest<HTMLElement>(".loc-pill");
           const a = t.closest<HTMLAnchorElement>("a[href]");
-          // A place always opens; a link opens while not writing (or with Ctrl / ⌘ held).
-          if (pill || (a && (document.activeElement !== ref.current || e.ctrlKey || e.metaKey))) {
+          const writing = document.activeElement === ref.current;
+          // A place: while writing, a click picks it (to remove it, or turn it back into text), a second one opens it.
+          if (pill) {
             e.preventDefault();
             e.stopPropagation();
-            const href = pill ? locationLink(pill.dataset.place ?? pill.textContent ?? "") : a!.getAttribute("href")!;
+            if (writing && !pill.classList.contains("is-picked") && !e.ctrlKey && !e.metaKey) {
+              const r = document.createRange();
+              r.selectNode(pill);
+              const sel = getSelection();
+              sel?.removeAllRanges();
+              sel?.addRange(r);
+              return;
+            }
+            const href = locationLink(pill.dataset.place ?? pill.textContent ?? "");
+            if (safeLink(href)) void openExternal(href);
+            return;
+          }
+          // A link opens while not writing (or with Ctrl / ⌘ held).
+          if (a && (!writing || e.ctrlKey || e.metaKey)) {
+            e.preventDefault();
+            e.stopPropagation();
+            const href = a.getAttribute("href")!;
             if (safeLink(href)) void openExternal(href);
           }
         }}
         onKeyDown={(e) => {
           const mod = e.ctrlKey || e.metaKey;
-          if (mod && !e.altKey && !e.shiftKey && (e.key === "b" || e.key === "i" || e.key === "u")) {
+          const k = e.key.toLowerCase();
+          if (mod && !e.altKey && k === "z") {
             e.preventDefault();
-            inline(e.key === "b" ? "bold" : e.key === "i" ? "italic" : "underline");
+            travel(e.shiftKey ? 1 : -1);
+            return;
+          }
+          if (mod && !e.altKey && k === "y") {
+            e.preventDefault();
+            travel(1);
+            return;
+          }
+          if (mod && !e.altKey && !e.shiftKey && (k === "b" || k === "i" || k === "u")) {
+            e.preventDefault();
+            inline(k === "b" ? "bold" : k === "i" ? "italic" : "underline");
           }
         }}
       />
-      <FormatBar editor={ref} onBlock={setBlock} onInline={inline} onLink={link} onPlace={place} />
+      {isMobile ? focused && <KeyboardBar editor={ref} actions={actions} /> : <FormatBar editor={ref} actions={actions} />}
     </>
   );
 }
 
-// ---------- The bar over a selection ----------
+// ---------- What the bars show and do ----------
+
+interface FormatActions {
+  onBlock: (t: BlockType) => void;
+  onInline: (cmd: "bold" | "italic" | "strikeThrough" | "underline") => void;
+  onLink: (href: string | null, range: Range | null) => void;
+  onPlace: () => void;
+  onUndo: () => void;
+  onRedo: () => void;
+}
+
+interface FormatState {
+  block: BlockType;
+  bold: boolean;
+  italic: boolean;
+  strike: boolean;
+  underline: boolean;
+  link: string | null;
+  place: boolean;
+  collapsed: boolean;
+}
 
 function blockAt(editor: HTMLElement, node: Node | null): BlockType {
   let n: Node | null = node;
@@ -280,23 +454,112 @@ function blockAt(editor: HTMLElement, node: Node | null): BlockType {
   return "p";
 }
 
-function FormatBar({
-  editor,
-  onBlock,
-  onInline,
-  onLink,
-  onPlace,
-}: {
-  editor: React.RefObject<HTMLDivElement | null>;
-  onBlock: (t: BlockType) => void;
-  onInline: (cmd: "bold" | "italic" | "strikeThrough" | "underline") => void;
-  onLink: (href: string | null, range: Range | null) => void;
-  onPlace: () => void;
-}) {
-  const [at, setAt] = useState<{ x: number; top: number; bottom: number } | null>(null);
-  const [state, setState] = useState({ block: "p" as BlockType, bold: false, italic: false, strike: false, underline: false, link: null as string | null, place: false });
+function readState(el: HTMLElement): FormatState | null {
+  const sel = getSelection();
+  if (!sel || !sel.rangeCount || !el.contains(sel.anchorNode)) return null;
+  const range = sel.getRangeAt(0);
+  const a = (sel.anchorNode instanceof Element ? sel.anchorNode : sel.anchorNode?.parentElement)?.closest("a[href]");
+  return {
+    block: blockAt(el, range.startContainer),
+    bold: document.queryCommandState("bold"),
+    italic: document.queryCommandState("italic"),
+    strike: document.queryCommandState("strikeThrough"),
+    underline: document.queryCommandState("underline"),
+    link: a && el.contains(a) ? a.getAttribute("href") : null,
+    place: !sel.isCollapsed && [...el.querySelectorAll(".loc-pill")].some((p) => range.intersectsNode(p)),
+    collapsed: sel.isCollapsed,
+  };
+}
+
+/** The buttons, the text style menu and the link field: the same in both bars. */
+function FormatButtons({ state, actions, touch, menuUp }: { state: FormatState; actions: FormatActions; touch: boolean; menuUp?: boolean }) {
   const [menu, setMenu] = useState(false);
   const [linking, setLinking] = useState<{ range: Range; value: string } | null>(null);
+  const keep = { onMouseDown: (e: React.MouseEvent) => e.preventDefault(), onPointerDown: (e: React.PointerEvent) => e.preventDefault() };
+  const btn = (name: string, title: string, on: boolean, act: () => void, disabled = false) => (
+    <button type="button" className={`fmt-btn ${on ? "is-on" : ""}`} title={title} aria-label={title} aria-pressed={on} disabled={disabled} {...keep} onClick={act}>
+      <Icon name={name} size={touch ? 18 : 16} />
+    </button>
+  );
+  const current = BLOCKS.find((b) => b.type === state.block) ?? BLOCKS[0];
+  if (linking)
+    return (
+      <form
+        className="fmt-link"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const v = linking.value.trim();
+          const href = v && !/^[a-z][a-z0-9+.-]*:/i.test(v) ? `https://${v}` : v;
+          actions.onLink(href && safeLink(href) ? href : null, linking.range);
+          setLinking(null);
+        }}
+      >
+        <Icon name="link" size={15} />
+        <input
+          autoFocus
+          value={linking.value}
+          placeholder="Paste or type a link"
+          onChange={(e) => setLinking({ ...linking, value: e.target.value })}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              actions.onLink(state.link, linking.range);
+              setLinking(null);
+            }
+          }}
+        />
+        {state.link && btn("x", "Remove the link", false, () => {
+          actions.onLink(null, linking.range);
+          setLinking(null);
+        })}
+        {touch && <button type="submit" className="fmt-done">Done</button>}
+      </form>
+    );
+  return (
+    <>
+      <button type="button" className={`fmt-btn fmt-block ${menu ? "is-open" : ""}`} title="Text style" aria-haspopup="menu" aria-expanded={menu} {...keep} onClick={() => setMenu((m) => !m)}>
+        <Icon name={current.icon} size={touch ? 18 : 16} />
+        <Icon name="chevron" size={10} />
+      </button>
+      <i className="fmt-sep" />
+      {btn("fmt-b", "Bold", state.bold, () => actions.onInline("bold"))}
+      {btn("fmt-i", "Italic", state.italic, () => actions.onInline("italic"))}
+      {btn("fmt-s", "Strikethrough", state.strike, () => actions.onInline("strikeThrough"))}
+      {btn("fmt-u", "Underline", state.underline, () => actions.onInline("underline"))}
+      <i className="fmt-sep" />
+      {btn("link", state.link ? "Edit the link" : "Link", !!state.link, () => {
+        const sel = getSelection();
+        if (sel?.rangeCount) setLinking({ range: sel.getRangeAt(0).cloneRange(), value: state.link ?? "" });
+      }, state.collapsed && !state.link)}
+      {btn("place", state.place ? "Back to text" : "Place (opens in Google Maps)", state.place, actions.onPlace, state.collapsed)}
+      {menu && (
+        <div className={`fmt-menu ${menuUp ? "is-up" : ""}`} role="menu">
+          {BLOCKS.map((b) => (
+            <button
+              type="button"
+              key={b.type}
+              role="menuitem"
+              className={`fmt-item ${b.type === state.block ? "is-on" : ""}`}
+              {...keep}
+              onClick={() => {
+                actions.onBlock(b.type);
+                setMenu(false);
+              }}
+            >
+              <Icon name={b.icon} size={16} />
+              {b.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Desktop: the bar over a selection. */
+function FormatBar({ editor, actions }: { editor: React.RefObject<HTMLDivElement | null>; actions: FormatActions }) {
+  const [at, setAt] = useState<{ x: number; top: number; bottom: number } | null>(null);
+  const [state, setState] = useState<FormatState | null>(null);
   const bar = useRef<HTMLDivElement>(null);
   const pointerDown = useRef(false);
 
@@ -307,11 +570,7 @@ function FormatBar({
     const read = () => {
       const sel = getSelection();
       if (!sel || !sel.rangeCount || sel.isCollapsed || document.activeElement !== el || !el.contains(sel.anchorNode)) {
-        if (!bar.current?.contains(document.activeElement)) {
-          setAt(null);
-          setMenu(false);
-          setLinking(null);
-        }
+        if (!bar.current?.contains(document.activeElement)) setAt(null);
         return;
       }
       const range = sel.getRangeAt(0);
@@ -319,22 +578,13 @@ function FormatBar({
       const first = rects[0] ?? range.getBoundingClientRect();
       const box = range.getBoundingClientRect();
       setAt({ x: rects.length > 1 ? box.left + box.width / 2 : first.left + first.width / 2, top: first.top, bottom: (rects[rects.length - 1] ?? box).bottom });
-      const a = (sel.anchorNode instanceof Element ? sel.anchorNode : sel.anchorNode?.parentElement)?.closest("a[href]");
-      setState({
-        block: blockAt(el, range.startContainer),
-        bold: document.queryCommandState("bold"),
-        italic: document.queryCommandState("italic"),
-        strike: document.queryCommandState("strikeThrough"),
-        underline: document.queryCommandState("underline"),
-        link: a && el.contains(a) ? a.getAttribute("href") : null,
-        place: [...el.querySelectorAll(".loc-pill")].some((p) => range.intersectsNode(p)),
-      });
+      setState(readState(el));
     };
     // Not while the mouse is still selecting: the bar comes once the selection is made.
     const onSel = () => {
       clearTimeout(timer);
       if (pointerDown.current) return;
-      timer = window.setTimeout(read, isMobile ? 220 : 60);
+      timer = window.setTimeout(read, 60);
     };
     const down = () => (pointerDown.current = true);
     const up = () => {
@@ -356,7 +606,6 @@ function FormatBar({
     };
   }, [editor]);
 
-  // Placed over the selection on the desktop; on the phone under it (iOS shows its own menu above).
   useLayoutEffect(() => {
     const b = bar.current;
     if (!b || !at) return;
@@ -364,91 +613,57 @@ function FormatBar({
     const h = b.offsetHeight;
     const left = Math.max(8, Math.min(innerWidth - w - 8, at.x - w / 2));
     const above = at.top - h - 8;
-    const below = at.bottom + (isMobile ? 34 : 8);
-    const top = isMobile ? (below + h < innerHeight - 8 ? below : above) : above > 8 ? above : below;
     b.style.left = `${Math.round(left)}px`;
-    b.style.top = `${Math.round(top)}px`;
+    b.style.top = `${Math.round(above > 8 ? above : at.bottom + 8)}px`;
   });
 
-  if (!at) return null;
-  const keep = { onMouseDown: (e: React.MouseEvent) => e.preventDefault(), onPointerDown: (e: React.PointerEvent) => e.preventDefault() };
-  const btn = (name: string, title: string, on: boolean, act: () => void, content?: ReactNode) => (
-    <button type="button" className={`fmt-btn ${on ? "is-on" : ""}`} title={title} aria-label={title} aria-pressed={on} {...keep} onClick={act}>
-      {content ?? <Icon name={name} size={16} />}
-    </button>
-  );
-  const current = BLOCKS.find((b) => b.type === state.block) ?? BLOCKS[0];
+  if (!at || !state) return null;
   return createPortal(
-    <div ref={bar} className={`fmt-bar ${isMobile ? "is-touch" : ""}`} role="toolbar" aria-label="Formatting">
-      {linking ? (
-        <form
-          className="fmt-link"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const v = linking.value.trim();
-            const href = v && !/^[a-z][a-z0-9+.-]*:/i.test(v) ? `https://${v}` : v;
-            onLink(href && safeLink(href) ? href : null, linking.range);
-            setLinking(null);
-          }}
-        >
-          <Icon name="link" size={15} />
-          <input
-            autoFocus
-            value={linking.value}
-            placeholder="Paste or type a link"
-            onChange={(e) => setLinking({ ...linking, value: e.target.value })}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                e.preventDefault();
-                onLink(state.link, linking.range);
-                setLinking(null);
-              }
-            }}
-          />
-          {state.link && btn("x", "Remove the link", false, () => {
-            onLink(null, linking.range);
-            setLinking(null);
-          })}
-        </form>
-      ) : (
-        <>
-          <button type="button" className={`fmt-btn fmt-block ${menu ? "is-open" : ""}`} title="Text style" aria-haspopup="menu" aria-expanded={menu} {...keep} onClick={() => setMenu((m) => !m)}>
-            <Icon name={current.icon} size={16} />
-            <Icon name="chevron" size={10} />
-          </button>
-          <i className="fmt-sep" />
-          {btn("fmt-b", "Bold", state.bold, () => onInline("bold"))}
-          {btn("fmt-i", "Italic", state.italic, () => onInline("italic"))}
-          {btn("fmt-s", "Strikethrough", state.strike, () => onInline("strikeThrough"))}
-          {btn("fmt-u", "Underline", state.underline, () => onInline("underline"))}
-          <i className="fmt-sep" />
-          {btn("link", state.link ? "Edit the link" : "Link", !!state.link, () => {
-            const sel = getSelection();
-            if (sel?.rangeCount) setLinking({ range: sel.getRangeAt(0).cloneRange(), value: state.link ?? "" });
-          })}
-          {btn("place", state.place ? "Back to text" : "Place (opens in Google Maps)", state.place, onPlace)}
-          {menu && (
-            <div className="fmt-menu" role="menu">
-              {BLOCKS.map((b) => (
-                <button
-                  type="button"
-                  key={b.type}
-                  role="menuitem"
-                  className={`fmt-item ${b.type === state.block ? "is-on" : ""}`}
-                  {...keep}
-                  onClick={() => {
-                    onBlock(b.type);
-                    setMenu(false);
-                  }}
-                >
-                  <Icon name={b.icon} size={16} />
-                  {b.label}
-                </button>
-              ))}
-            </div>
-          )}
-        </>
-      )}
+    <div ref={bar} className="fmt-bar" role="toolbar" aria-label="Formatting">
+      <FormatButtons state={state} actions={actions} touch={false} />
+    </div>,
+    document.body,
+  );
+}
+
+/**
+ * The phone: while the description is being written, its formatting sits in a bar
+ * on the keyboard (over the sheet's own row), with undo and a button that puts the
+ * keyboard away. Clear of iOS's own menu over a selection.
+ */
+function KeyboardBar({ editor, actions }: { editor: React.RefObject<HTMLDivElement | null>; actions: FormatActions }) {
+  const [state, setState] = useState<FormatState>({ block: "p", bold: false, italic: false, strike: false, underline: false, link: null, place: false, collapsed: true });
+  useEffect(() => {
+    const el = editor.current;
+    if (!el) return;
+    let raf = 0;
+    const onSel = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const s = readState(el);
+        if (s) setState(s);
+      });
+    };
+    onSel();
+    document.addEventListener("selectionchange", onSel);
+    return () => {
+      cancelAnimationFrame(raf);
+      document.removeEventListener("selectionchange", onSel);
+    };
+  }, [editor]);
+  const keep = { onMouseDown: (e: React.MouseEvent) => e.preventDefault(), onPointerDown: (e: React.PointerEvent) => e.preventDefault() };
+  return createPortal(
+    <div className="kb-bar" role="toolbar" aria-label="Formatting">
+      <div className="kb-bar-tools">
+        <FormatButtons state={state} actions={actions} touch menuUp />
+        <i className="fmt-sep" />
+        <button type="button" className="fmt-btn" title="Undo" aria-label="Undo" {...keep} onClick={actions.onUndo}>
+          <Icon name="undo" size={18} />
+        </button>
+      </div>
+      <button type="button" className="kb-bar-hide" aria-label="Put the keyboard away" {...keep} onClick={() => editor.current?.blur()}>
+        <Icon name="kbdown" size={19} />
+      </button>
     </div>,
     document.body,
   );

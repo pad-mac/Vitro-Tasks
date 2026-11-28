@@ -102,6 +102,20 @@ const PATHS: Record<string, ReactNode> = {
   "fmt-s": <path d="M11.2 4.6c-.5-.9-1.7-1.5-3.2-1.5-1.9 0-3.3.9-3.3 2.3 0 1.1.8 1.8 2.2 2.2M2.8 8h10.4M5 11.3c.5 1 1.7 1.6 3.2 1.6 2 0 3.4-.9 3.4-2.4 0-.5-.2-1-.5-1.3" />,
   "fmt-u": <path d="M4.8 3v4.7a3.2 3.2 0 0 0 6.4 0V3M3.8 13.3h8.4" />,
   link: <path d="M6.8 9.2a2.5 2.5 0 0 0 3.6 0l2-2a2.5 2.5 0 0 0-3.6-3.6l-.6.6M9.2 6.8a2.5 2.5 0 0 0-3.6 0l-2 2a2.5 2.5 0 0 0 3.6 3.6l.6-.6" />,
+  // Week numbers: a calendar with a lane on its right.
+  weeknum: (
+    <>
+      <rect x="2.5" y="3.5" width="11" height="10" rx="1.8" />
+      <path d="M2.5 6.8h11M10.5 6.8v6.7M5.5 2.2v2.6" />
+    </>
+  ),
+  // Puts the keyboard away: a keyboard over a chevron.
+  kbdown: (
+    <>
+      <rect x="2" y="2.5" width="12" height="7.5" rx="1.6" />
+      <path d="M4.6 5h.01M7 5h.01M9.4 5h.01M11.6 5h.01M5.5 7.6h5M6 12.2l2 1.6 2-1.6" />
+    </>
+  ),
   // The phone's floating task list: a bubble with lines.
   bubble: (
     <>

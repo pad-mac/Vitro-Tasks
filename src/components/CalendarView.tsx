@@ -7,6 +7,7 @@ import {
   addMonths,
   diffDays,
   fromKey,
+  isoWeek,
   isWeekend,
   minutesOf,
   pad,
@@ -15,6 +16,7 @@ import {
   todayKey,
 } from "../lib/dates";
 import { plainText } from "../lib/rich";
+import { horizonWeek } from "../lib/horizon";
 import { entriesForDay, hiddenLists, tasksForView, withRepeats, type DayEntry } from "../lib/views";
 import { describeRepeat } from "../lib/repeat";
 import type { Task } from "../shared/schema";
@@ -313,6 +315,79 @@ function SpanBar({ task, c0, c1, lane, top, from, to, n }: { task: Task; c0: num
 
 // ---------- A row of seven days (month rows and the week's all-day strip) ----------
 
+const STRIP_H = 16;
+const STRIP_GAP = 2;
+/** Week strips a month row shows before the rest go into a "+N". */
+const MONTH_STRIPS = 3;
+
+/** Opens a week's list: in the split beside the calendar, or (with the calendar the split) in the main pane. */
+function openWeekList(monday: string) {
+  const st = useStore.getState();
+  const view = { kind: "week", id: monday } as const;
+  if (st.view.kind !== "calendar") return st.setView(view);
+  st.setSplitView(view);
+  st.setSplit("calendar", "tasks");
+}
+
+/** A week's number: opens its list; a task dropped on it goes into that week. */
+function WeekNumber({ monday, inline = false }: { monday: string; inline?: boolean }) {
+  const updateTask = useStore((s) => s.updateTask);
+  const drop = useDropTarget((id) => void updateTask(id, { horizon: `week:${monday}` }));
+  const n = isoWeek(monday);
+  return (
+    <button
+      type="button"
+      className={`cal-weeknum ${inline ? "is-inline" : ""} ${drop.over ? "is-drop" : ""}`}
+      title={`Week ${n}: open its list (drop a task here to put it into this week)`}
+      onClick={(e) => {
+        e.stopPropagation();
+        openWeekList(monday);
+      }}
+      onPointerDown={(e) => e.stopPropagation()}
+      {...drop.props}
+    >
+      {inline ? `W${n}` : n}
+    </button>
+  );
+}
+
+/** A task of a week's list, as an outlined strip across that week's days (or a "+N" for the rest). */
+function WeekStrip({ task, more, monday, c0, c1, lane, top, n }: { task: Task | null; more?: number; monday: string; c0: number; c1: number; lane: number; top: number; n: number }) {
+  const lists = useStore((s) => s.lists);
+  const select = useStore((s) => s.select);
+  const isSelected = useStore((s) => !!task && s.selectedId === task.id);
+  const onMenu = useTaskMenu(task?.id ?? "");
+  const color = task ? (lists.find((l) => l.id === task.list_id)?.color ?? "var(--faint)") : "var(--faint)";
+  const style = {
+    ["--c" as string]: color,
+    left: `calc(${(c0 / n) * 100}% + var(--span-inset))`,
+    width: `calc(${((c1 - c0 + 1) / n) * 100}% - 2 * var(--span-inset))`,
+    top: top + lane * (STRIP_H + STRIP_GAP),
+  };
+  if (!task)
+    return (
+      <button type="button" className="cal-weekstrip is-more" style={style} onClick={() => openWeekList(monday)}>
+        +{more} this week
+      </button>
+    );
+  return (
+    <div
+      className={`cal-weekstrip ${task.status ? "is-done" : ""} ${isSelected ? "is-selected" : ""}`}
+      data-id={task.id}
+      style={style}
+      title={`${plainText(task.title)} (week ${isoWeek(monday)})`}
+      onClick={(e) => {
+        e.stopPropagation();
+        select(task.id, anchorOf(e.currentTarget));
+      }}
+      onContextMenu={onMenu}
+      {...dragProps(task.id, "planned")}
+    >
+      <span className="cal-chip-title">{plainText(task.title) || "Untitled"}</span>
+    </div>
+  );
+}
+
 function DayCell({
   day,
   entries,
@@ -323,6 +398,7 @@ function DayCell({
   outside,
   selected,
   onExpand,
+  offset = 0,
 }: {
   day: string;
   entries: DayEntry[];
@@ -334,6 +410,8 @@ function DayCell({
   /** In a dragged range: false, or its end classes ("sel-l", "sel-r"). */
   selected: string | false;
   onExpand: (day: string, anchor: Anchor) => void;
+  /** Room taken by the week's strips above the entries. */
+  offset?: number;
 }) {
   const today = todayKey();
   const moveEntry = useMoveEntry();
@@ -344,8 +422,8 @@ function DayCell({
   return (
     <div
       data-day={day}
-      className={`cal-cell ${outside ? "is-out" : ""} ${day < today ? "is-past" : ""} ${isWeekend(day) ? "is-weekend" : ""} ${drop.over ? "is-drop" : ""} ${selected ? `is-sel ${selected}` : ""}`}
-      style={{ paddingTop: (month ? 30 : 4) + lanes * CHIP_H }}
+      className={`cal-cell ${outside ? "is-out" : ""} ${day < today ? "is-past" : ""} ${isWeekend(day) ? "is-weekend" : ""} ${fromKey(day).getDay() === 0 ? "is-sun" : ""} ${drop.over ? "is-drop" : ""} ${selected ? `is-sel ${selected}` : ""}`}
+      style={{ paddingTop: (month ? 30 : 4) + offset + lanes * CHIP_H }}
       {...drop.props}
     >
       {month && (
@@ -375,6 +453,7 @@ function WeekRow({
   range,
   onExpand,
   n = 7,
+  strips = false,
 }: {
   start: string;
   tasks: Task[];
@@ -385,9 +464,37 @@ function WeekRow({
   onExpand: (day: string, anchor: Anchor) => void;
   /** Number of day columns (narrow windows show fewer days in the week view). */
   n?: number;
+  /** Desktop: each week's list as strips at the top of its all-day area. */
+  strips?: boolean;
 }) {
   const days = useMemo(() => Array.from({ length: n }, (_, i) => addDays(start, i)), [start, n]);
   const end = days[n - 1];
+  // The week lists' tasks of the weeks this row shows, one strip each (stacked per week).
+  const weekStrips = useMemo(() => {
+    if (!strips) return { items: [] as { task: Task | null; more?: number; monday: string; c0: number; c1: number; lane: number }[], lanes: 0 };
+    const byWeek = new Map<string, Task[]>();
+    for (const t of tasks) {
+      const w = !t.start_date && !t.parent_id ? horizonWeek(t.horizon) : null;
+      if (!w || addDays(w, 6) < start || w > end) continue;
+      (byWeek.get(w) ?? byWeek.set(w, []).get(w)!).push(t);
+    }
+    const items: { task: Task | null; more?: number; monday: string; c0: number; c1: number; lane: number }[] = [];
+    let lanes = 0;
+    for (const [w, list] of byWeek) {
+      list.sort((a, b) => a.status - b.status || b.priority - a.priority || a.position - b.position);
+      const c0 = Math.max(0, diffDays(start, w));
+      const c1 = Math.min(n - 1, diffDays(start, addDays(w, 6)));
+      const cap = month ? MONTH_STRIPS : Infinity;
+      const shown = list.length > cap ? list.slice(0, cap - 1) : list;
+      shown.forEach((task, lane) => items.push({ task, monday: w, c0, c1, lane }));
+      if (shown.length < list.length) items.push({ task: null, more: list.length - shown.length, monday: w, c0, c1, lane: shown.length });
+      lanes = Math.max(lanes, Math.min(list.length, cap));
+    }
+    return { items, lanes };
+  }, [strips, tasks, start, end, n, month]);
+  const stripsH = weekStrips.lanes ? weekStrips.lanes * (STRIP_H + STRIP_GAP) + 2 : 0;
+  // The strips take room from the entries.
+  capacity = Math.max(1, capacity - Math.ceil(stripsH / CHIP_H));
   // With the later occurrences of repeating tasks in these days.
   const all = useMemo(() => withRepeats(tasks, start, end), [tasks, start, end]);
   const { spans, lanesAt } = useMemo(() => {
@@ -443,10 +550,14 @@ function WeekRow({
           outside={!!titleMonth && d.slice(0, 7) !== titleMonth}
           selected={sel(i) ? `${sel(i - 1) ? "" : "sel-l"} ${sel(i + 1) ? "" : "sel-r"}` : false}
           onExpand={onExpand}
+          offset={stripsH}
         />
       ))}
+      {weekStrips.items.map((x) => (
+        <WeekStrip key={x.task ? x.task.id : `more:${x.monday}`} {...x} top={month ? 30 : 4} n={n} />
+      ))}
       {visible.map((s) => (
-        <SpanBar key={s.task.id} {...s} top={month ? 30 : 4} from={start} to={end} n={n} />
+        <SpanBar key={s.task.id} {...s} top={(month ? 30 : 4) + stripsH} from={start} to={end} n={n} />
       ))}
     </div>
   );
@@ -623,7 +734,7 @@ function HourColumn({ day, entries }: { day: string; entries: DayEntry[] }) {
     <div
       ref={ref}
       data-day={day}
-      className={`week-col ${isWeekend(day) ? "is-weekend" : ""} ${day < today ? "is-past" : ""} ${drop.over ? "is-drop" : ""}`}
+      className={`week-col ${isWeekend(day) ? "is-weekend" : ""} ${fromKey(day).getDay() === 1 ? "is-mon" : ""} ${day < today ? "is-past" : ""} ${drop.over ? "is-drop" : ""}`}
       {...drop.props}
       onDragOver={(e) => {
         lastY.current = yOf(e.clientY);
@@ -743,16 +854,18 @@ function NowLine() {
 }
 
 /** A day's header in the week view; a task dropped on it goes to that day's all-day row. */
-function WeekDayHead({ day, today, deadline }: { day: string; today: string; deadline: boolean }) {
+function WeekDayHead({ day, today, deadline, weekNum = false }: { day: string; today: string; deadline: boolean; weekNum?: boolean }) {
   const moveEntry = useMoveEntry();
   const drop = useDropTarget((id, kind) => moveEntry(id, kind, day, null));
+  const monday = fromKey(day).getDay() === 1;
   return (
     <span
       data-day={day}
-      className={`week-day ${day === today ? "is-today" : ""} ${isWeekend(day) ? "is-weekend" : ""} ${deadline ? "has-deadline" : ""} ${drop.over ? "is-drop" : ""}`}
+      className={`week-day ${day === today ? "is-today" : ""} ${isWeekend(day) ? "is-weekend" : ""} ${monday ? "is-mon" : ""} ${deadline ? "has-deadline" : ""} ${drop.over ? "is-drop" : ""}`}
       title={deadline ? "A deadline is due this day" : undefined}
       {...drop.props}
     >
+      {weekNum && monday && <WeekNumber monday={day} inline />}
       <i>{WEEKDAYS[(fromKey(day).getDay() + 6) % 7]}</i>
       <b>{+day.slice(8)}</b>
     </span>
@@ -767,7 +880,9 @@ function WeekView({ start, n, tasks, onShift, onExpand }: { start: string; n: nu
   const [paneRef, paneW] = useElementWidth<HTMLDivElement>();
   const colW = (paneW || 700) / n;
   const tracks = useRef<(HTMLDivElement | null)[]>([]);
-  const { wrap } = useCalPrefs();
+  const { wrap, weekNums: nums, weekStrips } = useCalPrefs();
+  // Desktop only for now.
+  const weekNums = nums && !isMobile;
   // The hour grid with the later occurrences of repeating tasks (the all-day row adds its own).
   const first = days[0];
   const last = days[n + 1];
@@ -800,14 +915,14 @@ function WeekView({ start, n, tasks, onShift, onExpand }: { start: string; n: nu
     style: { width: colW * (n + 2), gridTemplateColumns: `repeat(${n + 2}, ${colW}px)`, transform: `translateX(${-colW}px)`, ...extra },
   });
   return (
-    <div className={`week ${wrap ? "is-wrap" : ""}`} onWheel={onWheel}>
+    <div className={`week ${wrap ? "is-wrap" : ""} ${weekNums ? "has-weeknums" : ""}`} onWheel={onWheel}>
       <div className="week-head">
         <span className="week-gutter" />
         {/* As wide as the hour grid's days (with or without a scrollbar beside them), so the days line up. */}
         <div className="week-pane" style={{ width: paneW || undefined }}>
           <div {...track(0)}>
             {days.map((d) => (
-              <WeekDayHead key={d} day={d} today={today} deadline={deadlineDays.has(d)} />
+              <WeekDayHead key={d} day={d} today={today} deadline={deadlineDays.has(d)} weekNum={weekNums} />
             ))}
           </div>
         </div>
@@ -816,7 +931,7 @@ function WeekView({ start, n, tasks, onShift, onExpand }: { start: string; n: nu
         <span className="week-gutter">all day</span>
         <div className="week-allday-row week-pane" style={{ width: paneW || undefined }} {...handlers}>
           <div {...track(1, { display: "block" })}>
-            <WeekRow start={days[0]} tasks={tasks} month={false} capacity={99} range={range} onExpand={onExpand} n={n + 2} />
+            <WeekRow start={days[0]} tasks={tasks} month={false} capacity={99} range={range} onExpand={onExpand} n={n + 2} strips={weekStrips && !isMobile} />
           </div>
         </div>
       </div>
@@ -854,18 +969,27 @@ function MonthView({ top, rows = 6, tasks, titleMonth, onShift, onExpand }: { to
     if (track.current) track.current.style.transform = `translateY(${-rowH - px}px)`;
   });
   const capacity = Math.max(1, Math.floor((rowH - 32) / CHIP_H));
+  const { weekNums, weekStrips } = useCalPrefs();
   return (
-    <div className="month">
+    <div className={`month ${weekNums ? "has-weeknums" : ""}`}>
       <div className="month-dow">
         {WEEKDAYS.map((w) => (
           <span key={w}>{w}</span>
         ))}
+        {weekNums && <span className="month-dow-wk" title="Week numbers">Wk</span>}
       </div>
       <div className="month-grid" ref={gridRef} onWheel={(e) => e.deltaY && !e.ctrlKey && !e.shiftKey && glide(wheelPx(e, e.deltaY, rowH))} {...handlers}>
         <div ref={track} className="month-track" style={{ gridTemplateRows: `repeat(${rows + 2}, ${rowH}px)`, height: rowH * (rows + 2), transform: `translateY(${-rowH}px)` }}>
-          {Array.from({ length: rows + 2 }, (_, i) => addDays(top, (i - 1) * 7)).map((ws) => (
-            <WeekRow key={ws} start={ws} tasks={tasks} month titleMonth={titleMonth} capacity={capacity} range={range} onExpand={onExpand} />
-          ))}
+          {Array.from({ length: rows + 2 }, (_, i) => addDays(top, (i - 1) * 7)).map((ws) =>
+            weekNums ? (
+              <div key={ws} className="month-row">
+                <WeekRow start={ws} tasks={tasks} month titleMonth={titleMonth} capacity={capacity} range={range} onExpand={onExpand} strips={weekStrips} />
+                <WeekNumber monday={ws} />
+              </div>
+            ) : (
+              <WeekRow key={ws} start={ws} tasks={tasks} month titleMonth={titleMonth} capacity={capacity} range={range} onExpand={onExpand} strips={weekStrips} />
+            ),
+          )}
         </div>
       </div>
     </div>
@@ -1232,6 +1356,10 @@ function useCalPrefs() {
   const monthLike = useStore((s) => s.calMonthLike);
   const wrap = useStore((s) => s.calWrap);
   const setWrap = useStore((s) => s.setCalWrap);
+  const weekNums = useStore((s) => s.calWeekNums);
+  const setWeekNums = useStore((s) => s.setCalWeekNums);
+  const weekStrips = useStore((s) => s.calWeekStrips);
+  const setWeekStrips = useStore((s) => s.setCalWeekStrips);
   if (split)
     return {
       split,
@@ -1240,8 +1368,10 @@ function useCalPrefs() {
       setDays: (n: number) => setOwn({ days: n }),
       setWeeks: (n: number) => setOwn({ weeks: n }),
       setWrap: (on: boolean) => setOwn({ wrap: on }),
+      setWeekNums: (on: boolean) => setOwn({ weekNums: on }),
+      setWeekStrips: (on: boolean) => setOwn({ weekStrips: on }),
     };
-  return { split, mode, days, weeks, monthLike, wrap, setMode, setDays, setWeeks, setWrap };
+  return { split, mode, days, weeks, monthLike, wrap, weekNums, weekStrips, setMode, setDays, setWeeks, setWrap, setWeekNums, setWeekStrips };
 }
 
 function CalendarViewImpl({ split = false }: { split?: boolean }) {
@@ -1415,6 +1545,16 @@ function CalendarBody() {
                 <MenuItem active={calWrap} onClick={() => { setCalWrap(!calWrap); close(); }}>
                   <Icon name="lines" size={15} /> Wrap Titles in Week View
                 </MenuItem>
+                {!isMobile && (
+                  <>
+                    <MenuItem active={prefs.weekNums} onClick={() => { prefs.setWeekNums(!prefs.weekNums); close(); }}>
+                      <Icon name="weeknum" size={15} /> Week Numbers
+                    </MenuItem>
+                    <MenuItem active={prefs.weekStrips} onClick={() => { prefs.setWeekStrips(!prefs.weekStrips); close(); }}>
+                      <Icon name="horizon" size={15} /> Week Lists as Strips
+                    </MenuItem>
+                  </>
+                )}
               </div>
             )}
           </Popover>

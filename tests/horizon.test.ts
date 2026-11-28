@@ -80,3 +80,14 @@ describe("This Week", () => {
     expect(subgroupTasks([now], "date", TODAY).map((g) => g.key)).toEqual(["thisweek"]);
   });
 });
+
+describe("dropping into an ungrouped view", () => {
+  it("takes on what the view stands for", () => {
+    const data: Data = { lists: [], sections: [], tasks: [] };
+    const patch = (view: Parameters<typeof groupTasks>[2]) => groupTasks([], { group_by: "none", sort_by: "manual" }, view, data, TODAY)[0].patch;
+    expect(patch({ kind: "smart", id: "today" })).toEqual({ start_date: TODAY });
+    expect(patch({ kind: "smart", id: "thisweek" })).toEqual({ horizon: "week:2026-11-23" });
+    expect(patch({ kind: "list", id: "l1" })).toEqual({ list_id: "l1" });
+    expect(patch({ kind: "smart", id: "all" })).toEqual({});
+  });
+});

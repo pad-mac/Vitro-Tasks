@@ -32,26 +32,66 @@ mod desktop {
         }
     }
 
-    pub fn register_shortcut(app: &AppHandle, shortcut: &str) -> Result<(), String> {
-        let parsed: Shortcut = shortcut
-            .parse()
-            .map_err(|e| format!("not a valid shortcut: {e}"))?;
+    /// What each global shortcut does.
+    #[derive(Clone, Copy, PartialEq)]
+    pub enum Action {
+        QuickAdd,
+        ShowApp,
+    }
+
+    /// The registered shortcuts: quick add, and the one that brings the app to the front.
+    #[derive(Default)]
+    pub struct Registered(pub std::sync::Mutex<(Option<Shortcut>, Option<Shortcut>)>);
+
+    /// Replaces one action's global shortcut (an empty one: none), leaving the other as it is.
+    pub fn register_shortcut(app: &AppHandle, action: Action, shortcut: &str) -> Result<(), String> {
+        let parsed: Option<Shortcut> = if shortcut.trim().is_empty() {
+            None
+        } else {
+            Some(
+                shortcut
+                    .parse()
+                    .map_err(|e| format!("not a valid shortcut: {e}"))?,
+            )
+        };
+        let state = app.state::<Registered>();
+        let mut regs = state.0.lock().map_err(|e| e.to_string())?;
+        let (mine, other) = match action {
+            Action::QuickAdd => (regs.0, regs.1),
+            Action::ShowApp => (regs.1, regs.0),
+        };
+        if parsed.is_some() && parsed == other {
+            return Err("the other shortcut already uses it".into());
+        }
         let manager = app.global_shortcut();
-        manager.unregister_all().map_err(|e| e.to_string())?;
+        if let Some(old) = mine {
+            let _ = manager.unregister(old);
+        }
+        let set = |s: Option<Shortcut>, regs: &mut (Option<Shortcut>, Option<Shortcut>)| match action {
+            Action::QuickAdd => regs.0 = s,
+            Action::ShowApp => regs.1 = s,
+        };
+        set(None, &mut regs);
+        let Some(next) = parsed else { return Ok(()) };
         manager
-            .on_shortcut(parsed, |app, _shortcut, event| {
+            .on_shortcut(next, move |app, _shortcut, event| {
                 if event.state == ShortcutState::Pressed {
-                    toggle_quick_add(app);
+                    match action {
+                        Action::QuickAdd => toggle_quick_add(app),
+                        Action::ShowApp => show_main(app),
+                    }
                 }
             })
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        set(Some(next), &mut regs);
+        Ok(())
     }
 
     pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         let handle = app.handle().clone();
         // The main window registers the saved shortcut once it has loaded;
         // this default keeps quick add working even before that.
-        if let Err(e) = register_shortcut(&handle, DEFAULT_SHORTCUT) {
+        if let Err(e) = register_shortcut(&handle, Action::QuickAdd, DEFAULT_SHORTCUT) {
             eprintln!("could not register {DEFAULT_SHORTCUT}: {e}");
         }
 
@@ -139,7 +179,19 @@ fn ios_setup(app: &tauri::App) {
 #[tauri::command]
 fn set_quick_add_shortcut(app: AppHandle, shortcut: String) -> Result<(), String> {
     #[cfg(desktop)]
-    return desktop::register_shortcut(&app, &shortcut);
+    return desktop::register_shortcut(&app, desktop::Action::QuickAdd, &shortcut);
+    #[cfg(mobile)]
+    {
+        let _ = (app, shortcut);
+        Ok(())
+    }
+}
+
+/// Replaces the global shortcut that brings the app to the front (empty: none).
+#[tauri::command]
+fn set_show_shortcut(app: AppHandle, shortcut: String) -> Result<(), String> {
+    #[cfg(desktop)]
+    return desktop::register_shortcut(&app, desktop::Action::ShowApp, &shortcut);
     #[cfg(mobile)]
     {
         let _ = (app, shortcut);
@@ -182,6 +234,7 @@ pub fn run() {
             desktop::show_main(app);
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .manage(desktop::Registered::default())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init());
     #[cfg(target_os = "ios")]
@@ -195,6 +248,7 @@ pub fn run() {
         .manage(OpenedUrls::default())
         .invoke_handler(tauri::generate_handler![
             set_quick_add_shortcut,
+            set_show_shortcut,
             show_main_window,
             take_opened_urls,
             write_text_file

@@ -39,6 +39,13 @@ export function startOfWeek(key: string): string {
   return addDays(key, -dow);
 }
 
+/** The ISO 8601 week number (weeks start on Monday; week 1 holds the year's first Thursday). */
+export function isoWeek(key: string): number {
+  const thursday = addDays(startOfWeek(key), 3);
+  const jan1 = `${thursday.slice(0, 4)}-01-01`;
+  return Math.floor(diffDays(jan1, thursday) / 7) + 1;
+}
+
 export function startOfMonth(key: string): string {
   return key.slice(0, 8) + "01";
 }

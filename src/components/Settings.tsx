@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { FONT_SLOTS, fontFiles, type FontSlot } from "../lib/fonts";
 import { todayKey } from "../lib/dates";
 import { isMobile, isTauri, saveTextFile } from "../lib/platform";
 import { isTickTickBackup, isVitroCsv } from "../lib/transfer";
@@ -8,7 +9,7 @@ import { PALETTES, defaultPalette } from "../lib/palettes";
 import { SMART_VIEWS } from "../lib/views";
 import { SMART_ICONS } from "./Sidebar";
 import type { SyncServer } from "../db/sync";
-import { Icon } from "./ui";
+import { Icon, MenuItem, Popover } from "./ui";
 
 
 /** Which of All, Today, Next 7 Days, … the sidebar shows. Tapping a name opens that view (also a hidden one, like the trash). */
@@ -368,6 +369,91 @@ function TextSize() {
   );
 }
 
+/** Fonts of your own: one each for the interface, the big titles and descriptions; files go to every device. */
+function FontChoice() {
+  const settings = useStore((s) => s.settings);
+  const addFont = useStore((s) => s.addFont);
+  const setFont = useStore((s) => s.setFont);
+  const removeFont = useStore((s) => s.removeFont);
+  const files = fontFiles(settings);
+  const [error, setError] = useState<string | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const forSlot = useRef<FontSlot>("ui");
+  const upload = (slot: FontSlot) => {
+    forSlot.current = slot;
+    input.current?.click();
+  };
+  return (
+    <div className="font-choice">
+      <span className="palette-head">Fonts</span>
+      {FONT_SLOTS.map(({ slot, label }) => {
+        const id = settings[`font:${slot}`] ?? "";
+        const cur = files.find((f) => f.id === id);
+        return (
+          <div key={slot} className="font-row">
+            <span>{label}</span>
+            <Popover
+              align="right"
+              trigger={
+                <span className="font-trigger">
+                  {cur?.name ?? "Inter"}
+                  <Icon name="chevron" size={11} />
+                </span>
+              }
+            >
+              {(close) => (
+                <div className="menu">
+                  <MenuItem active={!cur} onClick={() => { void setFont(slot, ""); close(); }}>
+                    Inter (the app's own)
+                  </MenuItem>
+                  {files.map((f) => (
+                    <MenuItem key={f.id} active={f.id === cur?.id} onClick={() => { void setFont(slot, f.id); close(); }}>
+                      {f.name}
+                    </MenuItem>
+                  ))}
+                  <div className="cm-sep" />
+                  <MenuItem onClick={() => { close(); upload(slot); }}>
+                    <Icon name="upload" size={14} /> Upload a font file…
+                  </MenuItem>
+                </div>
+              )}
+            </Popover>
+          </div>
+        );
+      })}
+      {files.length > 0 && (
+        <div className="font-files">
+          {files.map((f) => (
+            <span key={f.id} className="font-file">
+              {f.name}
+              <button type="button" className="pill-x" title={`Remove ${f.name} from every device`} aria-label={`Remove ${f.name}`} onClick={() => void removeFont(f.id)}>
+                <Icon name="x" size={10} />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+      {error && <p className="form-error">{error}</p>}
+      <p className="form-hint">TTF, OTF, WOFF or WOFF2, up to 3 MB. Uploaded fonts sync to your other devices.</p>
+      <input
+        ref={input}
+        type="file"
+        accept=".ttf,.otf,.woff,.woff2"
+        hidden
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (!file) return;
+          setError(null);
+          void addFont(file)
+            .then((id) => setFont(forSlot.current, id))
+            .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)));
+        }}
+      />
+    </div>
+  );
+}
+
 function PaletteChoice() {
   const settings = useStore((s) => s.settings);
   const setPalette = useStore((s) => s.setPalette);
@@ -401,6 +487,10 @@ export function Settings({ onClose }: { onClose: () => void }) {
   const checkUpdate = useStore((s) => s.checkUpdate);
   const installUpdate = useStore((s) => s.installUpdate);
   const [keys, setKeys] = useState(shortcut);
+  const showShortcut = useStore((s) => s.showShortcut);
+  const showShortcutError = useStore((s) => s.showShortcutError);
+  const setShowShortcut = useStore((s) => s.setShowShortcut);
+  const [showKeys, setShowKeys] = useState(showShortcut);
   const setShortcuts = useStore((s) => s.setShortcuts);
 
   return (
@@ -424,6 +514,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
             ))}
           </div>
           <TextSize />
+          <FontChoice />
           <PaletteChoice />
         </section>
 
@@ -456,6 +547,15 @@ export function Settings({ onClose }: { onClose: () => void }) {
             </button>
           </div>
           {shortcutError && <p className="form-error">Could not register “{keys}”: {shortcutError}</p>}
+          <div className="form-row">
+            <label htmlFor="show-shortcut">Bring to front</label>
+            <input id="show-shortcut" value={showKeys} onChange={(e) => setShowKeys(e.target.value)} placeholder="e.g. Ctrl+Alt+V (none)" />
+            <button type="button" className="btn" disabled={!isTauri() || showKeys.trim() === showShortcut} onClick={() => void setShowShortcut(showKeys.trim())}>
+              {showKeys.trim() ? "Apply" : "Remove"}
+            </button>
+          </div>
+          {showShortcutError && <p className="form-error">Could not register “{showKeys}”: {showShortcutError}</p>}
+          <p className="form-hint">A global shortcut that brings Vitro Tasks to the front from any program (empty: none).</p>
           {!isTauri() && <p className="form-hint">The global shortcut only exists in the desktop app.</p>}
           <p className="form-hint">
             Syntax in every add field: <code>tomorrow 14:00</code> planned · <code>^fri</code> or <code>^24.12.</code> deadline ·{" "}

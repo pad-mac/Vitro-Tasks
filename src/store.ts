@@ -12,11 +12,13 @@ import {
   haptic,
   onRemoteChange,
   setQuickAddShortcut,
+  setShowAppShortcut,
   type FoundUpdate,
 } from "./lib/platform";
 import { parseShortcuts, type Shortcuts } from "./lib/shortcuts";
 import { moveInOrder, orderKey, parseRanks, positionsFor, ranksFor } from "./lib/order";
 import { readTickTick, readVitroCsv, writeVitroCsv } from "./lib/transfer";
+import { FONT_FILE, FONT_MAX_BYTES, FONT_SLOTS, isVariable, toBase64, type FontSlot } from "./lib/fonts";
 import { separateWhen } from "./lib/horizon";
 import { repeatStep as makeRepeatStep, stepRows, type RepeatStep } from "./lib/complete";
 import { colorForNew, defaultPalette } from "./lib/palettes";
@@ -81,6 +83,10 @@ export interface CalPrefs {
   days: number;
   monthLike: "month" | "multiweek";
   wrap: boolean;
+  /** Desktop: week numbers (a lane beside the month's rows, at Monday's line in the week view). */
+  weekNums: boolean;
+  /** Desktop: each week's list as outlined strips in its all-day area. */
+  weekStrips: boolean;
 }
 
 function readSplitCal(raw: string | null): { splitCal: CalPrefs } | Record<string, never> {
@@ -95,6 +101,8 @@ function readSplitCal(raw: string | null): { splitCal: CalPrefs } | Record<strin
         days: Math.max(1, Math.min(6, Number(x.days) || 3)),
         monthLike: x.monthLike === "multiweek" ? "multiweek" : "month",
         wrap: x.wrap === true,
+        weekNums: x.weekNums === true,
+        weekStrips: x.weekStrips === true,
       },
     };
   } catch {
@@ -105,14 +113,17 @@ export type Splits = Record<SplitLayer, SplitLayer | null>;
 export type TaskViewRef = Exclude<ViewRef, { kind: "calendar" }>;
 
 /** Splits as kept in meta: { tasks, calendar, view }; anything unreadable is no split. */
-function readSplits(raw: string | null): { splits: Splits; splitView: TaskViewRef; splitRatio?: number } | Record<string, never> {
+function readSplits(raw: string | null): { splits: Splits; splitView: TaskViewRef; splitRatio?: Record<SplitLayer, number> } | Record<string, never> {
   try {
     const x = JSON.parse(raw ?? "null") as { tasks?: unknown; calendar?: unknown; view?: { kind?: unknown; id?: unknown }; ratio?: unknown } | null;
     if (!x) return {};
     const ratio = typeof x.ratio === "number" && x.ratio >= 0.2 && x.ratio <= 0.8 ? x.ratio : 0.5;
     const side = (v: unknown) => (v === "tasks" || v === "calendar" ? v : null);
-    const view = x.view && (x.view.kind === "smart" || x.view.kind === "list") && typeof x.view.id === "string" ? (x.view as TaskViewRef) : ({ kind: "smart", id: "today" } as TaskViewRef);
-    return { splits: { tasks: side(x.tasks), calendar: side(x.calendar) }, splitView: view, splitRatio: ratio };
+    const view = x.view && (x.view.kind === "smart" || x.view.kind === "list" || x.view.kind === "week") && typeof x.view.id === "string" ? (x.view as TaskViewRef) : ({ kind: "smart", id: "today" } as TaskViewRef);
+    // Each layer has its own width (0.17.0 kept one for both).
+    const own = (x as { ratios?: Record<string, unknown> }).ratios ?? {};
+    const r = (v: unknown) => (typeof v === "number" && v >= 0.2 && v <= 0.8 ? v : ratio);
+    return { splits: { tasks: side(x.tasks), calendar: side(x.calendar) }, splitView: view, splitRatio: { tasks: r(own.tasks), calendar: r(own.calendar) } };
   } catch {
     return {};
   }
@@ -248,8 +259,13 @@ interface State {
   splitView: TaskViewRef;
   setSplit(layer: SplitLayer, side: SplitLayer | null): void;
   /** The second pane's share of the two panes' width (0.2–0.8). */
-  splitRatio: number;
-  setSplitRatio(r: number): void;
+  splitRatio: Record<SplitLayer, number>;
+  setSplitRatio(layer: SplitLayer, r: number): void;
+  /** Desktop calendar: week numbers, and week lists as strips (kept per device). */
+  calWeekNums: boolean;
+  calWeekStrips: boolean;
+  setCalWeekNums(on: boolean): void;
+  setCalWeekStrips(on: boolean): void;
   /** The split's calendar has settings of its own (mode, weeks, days, wrap). */
   splitCal: CalPrefs;
   setSplitCal(patch: Partial<CalPrefs>): void;
@@ -332,6 +348,10 @@ interface State {
   setSmartShown(id: SmartId, shown: boolean): Promise<void>;
   /** The palette new lists take their colours from (synced). */
   setPalette(id: string): Promise<void>;
+  /** A font file of your own (synced to every device); returns its id. Throws when it is too large or no font. */
+  addFont(file: File): Promise<string>;
+  setFont(slot: FontSlot, id: string): Promise<void>;
+  removeFont(id: string): Promise<void>;
   setListVisibility(listId: string, key: VisibilityKey, shown: boolean): Promise<void>;
   checkUpdate(): Promise<void>;
   installUpdate(): Promise<void>;
@@ -339,6 +359,10 @@ interface State {
   setWontDo(id: string): Promise<void>;
   setTheme(t: Theme): Promise<void>;
   setShortcut(s: string): Promise<void>;
+  /** Desktop: the global shortcut that brings the app to the front ("" for none), kept per device. */
+  showShortcut: string;
+  showShortcutError: string | null;
+  setShowShortcut(s: string): Promise<void>;
 
   addTask(patch: Partial<Task> & { title: string }): Promise<Task>;
   /** Adds a task at once (shown before it is saved): for a line that has to exist within a keystroke. */
@@ -408,7 +432,7 @@ export const useStore = create<State>((set, get) => {
   /** The splits, the second pane's view and its width, kept per device. */
   function saveSplits() {
     const { splits, splitView, splitRatio } = get();
-    void setMeta(db, "splits", JSON.stringify({ ...splits, view: splitView, ratio: splitRatio }));
+    void setMeta(db, "splits", JSON.stringify({ ...splits, view: splitView, ratios: splitRatio }));
   }
   /** Writes a row locally, mirrors it in memory, and queues a sync. */
   /**
@@ -625,8 +649,10 @@ export const useStore = create<State>((set, get) => {
     calWeeks: 4,
     calDays: 3,
     splits: { tasks: null, calendar: null },
-    splitRatio: 0.5,
-    splitCal: { mode: "month", weeks: 4, days: 3, monthLike: "month", wrap: false },
+    splitRatio: { tasks: 0.5, calendar: 0.5 },
+    splitCal: { mode: "month", weeks: 4, days: 3, monthLike: "month", wrap: false, weekNums: false, weekStrips: false },
+    calWeekNums: false,
+    calWeekStrips: false,
     paneOnce: false,
     bubble: false,
     bubbleView: { kind: "smart", id: "thisweek" },
@@ -645,6 +671,8 @@ export const useStore = create<State>((set, get) => {
     theme: "system",
     shortcut: DEFAULT_SHORTCUT,
     shortcutError: null,
+    showShortcut: "",
+    showShortcutError: null,
     servers: [],
     defaultServer: "",
     serverSync: {},
@@ -656,6 +684,7 @@ export const useStore = create<State>((set, get) => {
         await migrate(db);
         const theme = ((await getMeta(db, "theme")) as Theme | null) ?? "system";
         const shortcut = (await getMeta(db, "quickadd_shortcut")) ?? DEFAULT_SHORTCUT;
+        set({ showShortcut: (await getMeta(db, "show_shortcut")) ?? "" });
         const servers = await getServers(db);
         const defaultServer = await getDefaultServer(db);
         const showDetails = (await getMeta(db, "show_details")) !== "0";
@@ -666,6 +695,7 @@ export const useStore = create<State>((set, get) => {
         const calDays = Math.max(1, Math.min(6, Number(await getMeta(db, "cal_days")) || 3));
         const calMonthLike = (await getMeta(db, "cal_month_like")) === "multiweek" ? "multiweek" : "month";
         const calWrap = (await getMeta(db, "cal_wrap")) === "1";
+        set({ calWeekNums: (await getMeta(db, "cal_weeknums")) === "1", calWeekStrips: (await getMeta(db, "cal_weekstrips")) === "1" });
         const textSize = clampTextSize(Number(await getMeta(db, "text_size")));
         applyTextSize(textSize);
         set({ calWeeks, calDays, calMonthLike, calWrap, textSize, ...readSplits(await getMeta(db, "splits")), ...readSplitCal(await getMeta(db, "split_cal")) });
@@ -857,6 +887,14 @@ export const useStore = create<State>((set, get) => {
         void setMeta(db, "cal_month_like", calMode);
       }
     },
+    setCalWeekNums(on) {
+      set({ calWeekNums: on });
+      void setMeta(db, "cal_weeknums", on ? "1" : "0");
+    },
+    setCalWeekStrips(on) {
+      set({ calWeekStrips: on });
+      void setMeta(db, "cal_weekstrips", on ? "1" : "0");
+    },
     setCalWrap(calWrap) {
       set({ calWrap });
       void setMeta(db, "cal_wrap", calWrap ? "1" : "0");
@@ -874,8 +912,8 @@ export const useStore = create<State>((set, get) => {
       set({ splitView: view });
       saveSplits();
     },
-    setSplitRatio(r) {
-      set({ splitRatio: Math.max(0.2, Math.min(0.8, r)) });
+    setSplitRatio(layer, r) {
+      set({ splitRatio: { ...get().splitRatio, [layer]: Math.max(0.2, Math.min(0.8, r)) } });
       saveSplits();
     },
     setSplitCal(patch) {
@@ -911,6 +949,35 @@ export const useStore = create<State>((set, get) => {
       const key = `edit:${viewKey(view)}`;
       set({ settings: { ...get().settings, [key]: mode } });
       await save("settings", { id: key, value: mode, updated_at: 0, deleted: 0 } as Setting);
+    },
+    async addFont(file) {
+      if (file.size > FONT_MAX_BYTES) throw new Error(`${file.name} is larger than ${FONT_MAX_BYTES / 1024 / 1024} MB`);
+      const buf = await file.arrayBuffer();
+      if (typeof FontFace !== "undefined") {
+        // Not a font the browser can read: refused before it goes to every device.
+        await new FontFace("vitro-check", buf).load().catch(() => {
+          throw new Error(`${file.name} is not a font file this app can read`);
+        });
+      }
+      const id = uid().slice(0, 8);
+      const name = file.name.replace(/\.(ttf|otf|woff2?)$/i, "");
+      const key = FONT_FILE + id;
+      const value = JSON.stringify({ name, data: toBase64(buf), variable: isVariable(buf) });
+      set({ settings: { ...get().settings, [key]: value } });
+      await save("settings", { id: key, value, updated_at: 0, deleted: 0 } as Setting);
+      return id;
+    },
+    async setFont(slot, id) {
+      const key = `font:${slot}`;
+      set({ settings: { ...get().settings, [key]: id } });
+      await save("settings", { id: key, value: id, updated_at: 0, deleted: 0 } as Setting);
+    },
+    async removeFont(id) {
+      for (const { slot } of FONT_SLOTS) if (get().settings[`font:${slot}`] === id) await get().setFont(slot, "");
+      const key = FONT_FILE + id;
+      const { [key]: _gone, ...rest } = get().settings;
+      set({ settings: rest });
+      await save("settings", { id: key, value: "", updated_at: 0, deleted: 1 } as Setting);
     },
     async setPalette(palette) {
       set({ settings: { ...get().settings, palette } });
@@ -982,6 +1049,15 @@ export const useStore = create<State>((set, get) => {
     async setTheme(theme) {
       set({ theme });
       await setMeta(db, "theme", theme);
+    },
+    async setShowShortcut(showShortcut) {
+      try {
+        await setShowAppShortcut(showShortcut);
+        set({ showShortcut, showShortcutError: null });
+        await setMeta(db, "show_shortcut", showShortcut);
+      } catch (e) {
+        set({ showShortcutError: e instanceof Error ? e.message : String(e) });
+      }
     },
     async setShortcut(shortcut) {
       try {
@@ -1325,8 +1401,8 @@ export const useStore = create<State>((set, get) => {
 
     async setPrefs(view, patch) {
       if (view.kind === "list") return get().updateList(view.id, patch);
-      if (view.kind !== "smart") return;
-      const key = `view:${view.id}`;
+      if (view.kind !== "smart" && view.kind !== "week") return;
+      const key = `view:${view.kind === "week" ? "week" : view.id}`;
       const value = JSON.stringify({ ...get().prefs(view), ...patch });
       set({ settings: { ...get().settings, [key]: value } });
       await save("settings", { id: key, value, updated_at: 0, deleted: 0 } as Setting);
@@ -1427,7 +1503,8 @@ export const useStore = create<State>((set, get) => {
         sections,
         // Open tasks and all their subtasks (a repeating task's done copy takes its checklist along).
         tasks: tasks.filter((t) => (t.parent_id ? open.has(t.parent_id) : t.status === 0)),
-        settings,
+        // Font files stay out: the widgets do not need them, and they are large.
+        settings: Object.fromEntries(Object.entries(settings).filter(([k]) => !k.startsWith(FONT_FILE))),
       };
     },
 

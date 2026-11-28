@@ -70,6 +70,8 @@ export function writeVitroCsv(data: ExportData): string {
     const own = new Set(colNames(name));
     for (const row of data[name] ?? []) {
       if (row.deleted) continue;
+      // Font files are large and come back with sync; they are left out of the file.
+      if (name === "settings" && String(row.id).startsWith("font:file:")) continue;
       lines.push(toCsvLine(cols.map((c) => (c === "record" ? RECORD[name] : own.has(c) ? row[c] : ""))));
     }
   }

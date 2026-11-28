@@ -1,4 +1,5 @@
 import "@fontsource-variable/inter";
+import { applyFonts } from "./lib/fonts";
 import "./styles.css";
 import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
@@ -125,6 +126,11 @@ void useStore
       (window as unknown as { __openLink: typeof openLink }).__openLink = openLink;
       (window as unknown as { __widgetSnapshot: typeof widgetSnapshot }).__widgetSnapshot = widgetSnapshot;
     }
+    // Fonts of your own, and again whenever the settings change (one synced from elsewhere too).
+    applyFonts(useStore.getState().settings);
+    useStore.subscribe((st, prev) => {
+      if (st.settings !== prev.settings) applyFonts(st.settings);
+    });
     // iOS: the home screen widgets' snapshot, their ticks and their links.
     void startWidgetBridge();
     // Coming back to the app (phone unlocked, window shown again) pulls changes.
@@ -135,8 +141,8 @@ void useStore
     if (windowLabel() === "main" && isTauri() && !isMobile) {
       // Register the saved shortcut from here so a failure (shortcut already
       // taken by another program) becomes visible in the app.
-      const { shortcut, setShortcut } = useStore.getState();
-      void setShortcut(shortcut);
+      const { shortcut, setShortcut, showShortcut, setShowShortcut } = useStore.getState();
+      void setShortcut(shortcut).then(() => (showShortcut ? setShowShortcut(showShortcut) : undefined));
       // Look for a newer release shortly after start, then every six hours.
       const { checkUpdate } = useStore.getState();
       setTimeout(() => void checkUpdate(), 5000);

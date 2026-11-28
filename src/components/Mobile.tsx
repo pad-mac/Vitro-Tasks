@@ -8,7 +8,7 @@ import { setBackdropRising } from "../lib/backdrop";
 import { holdMenu, hideTask, taskRect } from "./HoldMenu";
 import { parseQuick } from "../lib/quickparse";
 import { isTyping } from "../lib/shortcuts";
-import { PRIORITY_LABELS, SMART_VIEWS, defaultsForView, groupTasks, hiddenLists, orderedLists, tasksForView } from "../lib/views";
+import { PRIORITY_LABELS, SMART_VIEWS, defaultsForView, groupTasks, hiddenLists, orderedLists, tasksForView, viewTitle } from "../lib/views";
 import { orderKey, parseRanks } from "../lib/order";
 import { ListView } from "./ListView";
 import { SMART_ICONS } from "./Sidebar";
@@ -591,6 +591,7 @@ export function useTouchGestures() {
       liftTimer = window.setTimeout(() => {
         if (!el) return;
         if (el.matches(TASK_ITEM)) {
+          holdFromBubble = !!el.closest(".m-bubble");
           held = { draggable: el.matches(DRAGGABLE), mode: "wait", at: start };
           holdMenu.open(el, false, el.matches(DRAGGABLE) && useStore.getState().bubble);
           el = null;
@@ -757,6 +758,32 @@ function moveToDay(id: string, kind: "planned" | "deadline", day: string) {
   void st.updateTask(id, { start_date: day, end_date: t.end_date && t.start_date ? addDays(t.end_date, shift) : null });
 }
 
+/** The held task was taken from the list bubble (a drag onto the bubble from elsewhere sorts it in there). */
+let holdFromBubble = false;
+
+/** The group of a list nearest to a point in it that no group covers (the space under its last task, say). */
+function nearestGroup(box: Element, y: number): Element | null {
+  let best: Element | null = null;
+  let dist = Infinity;
+  for (const g of box.querySelectorAll("[data-drop-group]")) {
+    const r = g.getBoundingClientRect();
+    if (!r.height) continue;
+    const d = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
+    if (d < dist) {
+      dist = d;
+      best = g;
+    }
+  }
+  return best;
+}
+
+/** A task dropped anywhere on the list bubble: it takes on what the bubble's view stands for and sorts in there. */
+function moveIntoBubble(id: string) {
+  const st = useStore.getState();
+  const patch = defaultsForView(st.bubbleView);
+  if (Object.keys(patch).length) void st.updateTask(id, patch);
+}
+
 interface DragDriver {
   move(x: number, y: number): void;
   drop(): void;
@@ -789,6 +816,17 @@ function dragCopy(copy: HTMLElement, id: string, from: { x: number; y: number },
       haptic("selection");
     }
   };
+  // The list bubble as a whole, for a task brought to it from elsewhere.
+  let bubble: HTMLElement | null = null;
+  const setBubble = (el: HTMLElement | null) => {
+    if (el === bubble) return;
+    bubble?.classList.remove("is-drop");
+    bubble = el;
+    if (bubble) {
+      bubble.classList.add("is-drop");
+      haptic("selection");
+    }
+  };
   let raf = 0;
   let done = false;
 
@@ -797,7 +835,31 @@ function dragCopy(copy: HTMLElement, id: string, from: { x: number; y: number },
   const hover = () => {
     if (!last) return;
     const at = document.elementFromPoint(last.x, last.y);
+    const overBubble = at?.closest<HTMLElement>(".m-bubble") ?? null;
+    if (overBubble && !holdFromBubble) {
+      if (group) {
+        group = null;
+        useStore.getState().setDropHint(null);
+      }
+      setDay(null);
+      setBubble(overBubble);
+      return;
+    }
+    setBubble(null);
     const under = at?.closest("[data-drop-group]") ?? null;
+    // Over a list but between or under its groups: the nearest group takes it.
+    if (!under) {
+      const box = at?.closest(".list-view");
+      const near = box ? nearestGroup(box, last.y) : null;
+      if (near) {
+        if (near !== group) {
+          group = near;
+          setDay(null);
+        }
+        send("vitro:touchover", group);
+        return;
+      }
+    }
     const dayEl = under ? null : (at?.closest<HTMLElement>(".calendar [data-day], .calendar [data-drop-day]") ?? null);
     if (dayEl) {
       // A day takes over from a list's group.
@@ -850,6 +912,7 @@ function dragCopy(copy: HTMLElement, id: string, from: { x: number; y: number },
     document.documentElement.classList.remove("is-touch-dragging");
     useStore.getState().setDropHint(null);
     setDay(null);
+    setBubble(null);
   };
   const end = (glide: boolean) => {
     if (done) return;
@@ -888,7 +951,8 @@ function dragCopy(copy: HTMLElement, id: string, from: { x: number; y: number },
     drop() {
       hover();
       const target = day?.dataset.day ?? day?.dataset.dropDay;
-      if (target) moveToDay(id, kind, target);
+      if (bubble) moveIntoBubble(id);
+      else if (target) moveToDay(id, kind, target);
       else if (group) send("vitro:touchdrop", group);
       end(true);
     },
@@ -1020,7 +1084,7 @@ function BubbleBody() {
   useEffect(() => {
     if (view.kind === "list" && !lists.some((l) => l.id === view.id)) setView({ kind: "smart", id: "thisweek" });
   }, [view, lists, setView]);
-  const title = view.kind === "list" ? (lists.find((l) => l.id === view.id)?.name ?? "") : (SMART_VIEWS.find((v) => v.id === view.id)?.name ?? "");
+  const title = viewTitle(view, lists);
   const same = (v: TaskViewRef) => v.kind === view.kind && v.id === view.id;
   const count = groups.reduce((n, g) => n + g.tasks.length, 0);
   return (

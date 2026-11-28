@@ -18,7 +18,7 @@ import { Icon, MenuItem, Popover } from "./components/ui";
 import { isMobile, isTauri, onOpenTask, windowAction, windowLabel } from "./lib/platform";
 import { comboFromEvent, hasModifier, isTyping, shortcutRecording, type ActionId } from "./lib/shortcuts";
 import { orderKey, parseRanks } from "./lib/order";
-import { SMART_VIEWS, groupTasks, hiddenLists, orderedLists, tasksForView, type Group, type ViewRef } from "./lib/views";
+import { SMART_VIEWS, groupTasks, hiddenLists, orderedLists, tasksForView, viewTitle, type Group, type ViewRef } from "./lib/views";
 import type { GroupBy, SortBy, Task, ViewMode } from "./shared/schema";
 import { computePrefs, useStore, viewKey, type TaskViewRef } from "./store";
 
@@ -69,6 +69,7 @@ function groupOptions(view: ViewRef): { value: GroupBy; label: string }[] {
 /** The split's divider: drag it to share the width between the two panes differently. */
 function SplitHandle() {
   const setRatio = useStore((s) => s.setSplitRatio);
+  const layer = useStore((s) => (s.view.kind === "calendar" ? "calendar" : "tasks"));
   const [dragging, setDragging] = useState(false);
   return (
     <div
@@ -92,18 +93,19 @@ function SplitHandle() {
         setDragging(true);
         const move = (ev: PointerEvent) => {
           const r = (right - ev.clientX) / total;
-          useStore.setState({ splitRatio: Math.max(Math.max(0.2, min), Math.min(Math.min(0.8, 1 - min), r)) });
+          const st = useStore.getState();
+          useStore.setState({ splitRatio: { ...st.splitRatio, [layer]: Math.max(Math.max(0.2, min), Math.min(Math.min(0.8, 1 - min), r)) } });
         };
         const up = () => {
           setDragging(false);
-          setRatio(useStore.getState().splitRatio);
+          setRatio(layer, useStore.getState().splitRatio[layer]);
           window.removeEventListener("pointermove", move);
           window.removeEventListener("pointerup", up);
         };
         window.addEventListener("pointermove", move);
         window.addEventListener("pointerup", up);
       }}
-      onDoubleClick={() => setRatio(0.5)}
+      onDoubleClick={() => setRatio(layer, 0.5)}
     />
   );
 }
@@ -184,7 +186,7 @@ const TaskViews = memo(function TaskViews({ view, split = false }: { view: TaskV
   const customOrder = !completedView && prefs.sort_by !== "manual" && !!settings[orderKey(viewKey(view), prefs.sort_by)];
   const clearCustomOrder = useStore((s) => s.clearCustomOrder);
 
-  const title = view.kind === "list" ? (lists.find((l) => l.id === view.id)?.name ?? "") : SMART_VIEWS.find((v) => v.id === view.id)!.name;
+  const title = viewTitle(view, lists);
   const sectioned = view.kind === "list" && prefs.group_by === "section";
   const effectiveGroup: GroupBy = prefs.group_by === "section" && view.kind !== "list" ? "none" : prefs.group_by;
   const lead = split ? (
@@ -512,7 +514,7 @@ function runAction(id: ActionId, narrow: boolean): boolean {
 
 /** Presses on empty space close the side pane, as an outside click closes the popup. */
 const KEEPS_SELECTION =
-  ".task-row, .card, .cal-chip, .week-event, .tl-item, .tl-chip, .tl-title, .layer, .floating, button, input, textarea, a, .add-bar, .rich-view";
+  ".task-row, .card, .cal-chip, .week-event, .tl-item, .tl-chip, .tl-title, .layer, .floating, button, input, textarea, a, .add-bar, .rich-view, .split-handle, .fmt-bar";
 
 /**
  * Whether a text field has the focus (on the phone: the keyboard is up).
@@ -555,7 +557,8 @@ export function App() {
   const detached = useStore((s) => s.detached);
   const splits = useStore((s) => s.splits);
   const splitView = useStore((s) => s.splitView);
-  const splitRatio = useStore((s) => s.splitRatio);
+  // Each layer keeps its own split width.
+  const splitRatio = useStore((s) => s.splitRatio[s.view.kind === "calendar" ? "calendar" : "tasks"]);
   // Which pane the pointer went down in (a task picked in the second one opens in a popup).
   useEffect(() => {
     if (isMobile) return;

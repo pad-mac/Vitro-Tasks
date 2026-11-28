@@ -1,5 +1,5 @@
 // Pure view logic: which tasks a view shows, and how they are grouped and sorted.
-import { addDays, diffDays, todayKey } from "./dates";
+import { addDays, diffDays, isoWeek, todayKey } from "./dates";
 import { dueThisWeek, horizonOverdue, horizonWeek, thisWeek, weeksAway } from "./horizon";
 import { occurrences, parseRule } from "./repeat";
 import { applyRanks, type Ranks } from "./order";
@@ -10,7 +10,19 @@ export type SmartId = "all" | "today" | "next7" | "thisweek" | "inbox" | "deadli
 export type ViewRef =
   | { kind: "smart"; id: SmartId }
   | { kind: "list"; id: string }
+  /** One week's list: the tasks with that week (its Monday) as their horizon. */
+  | { kind: "week"; id: string }
   | { kind: "calendar" };
+
+const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const shortDay = (key: string) => `${MONTHS_SHORT[+key.slice(5, 7) - 1]} ${+key.slice(8)}`;
+
+/** A view's name: the list's, the smart view's, or "Week 49" with its days. */
+export function viewTitle(view: Exclude<ViewRef, { kind: "calendar" }>, lists: List[]): string {
+  if (view.kind === "list") return lists.find((l) => l.id === view.id)?.name ?? "";
+  if (view.kind === "week") return `Week ${isoWeek(view.id)} · ${shortDay(view.id)} – ${shortDay(addDays(view.id, 6))}`;
+  return SMART_VIEWS.find((v) => v.id === view.id)?.name ?? "";
+}
 
 export interface ViewPrefs {
   view_mode: ViewMode;
@@ -41,14 +53,17 @@ export const SMART_DEFAULTS: Record<SmartId, ViewPrefs> = {
   trash: { view_mode: "list", group_by: "none", sort_by: "date" },
 };
 
+const WEEK_DEFAULTS: ViewPrefs = { view_mode: "list", group_by: "none", sort_by: "priority" };
+
 /** View mode, grouping and sorting for a view: stored on the list, or in settings for smart views. */
 export function computePrefs(view: ViewRef, lists: List[], settings: Record<string, string>): ViewPrefs {
   if (view.kind === "list") {
     const l = lists.find((x) => x.id === view.id);
     if (l) return { view_mode: l.view_mode, group_by: l.group_by, sort_by: l.sort_by };
   }
-  const id: SmartId = view.kind === "smart" ? view.id : "all";
-  const base = SMART_DEFAULTS[id];
+  // Week lists share one setting (default: no grouping, by priority).
+  const id = view.kind === "smart" ? view.id : view.kind === "week" ? "week" : "all";
+  const base = id === "week" ? WEEK_DEFAULTS : SMART_DEFAULTS[id as SmartId];
   try {
     const raw = settings[`view:${id}`];
     return raw ? { ...base, ...(JSON.parse(raw) as Partial<ViewPrefs>) } : base;
@@ -128,6 +143,7 @@ export function tasksForView(view: ViewRef, data: Data, showCompleted: boolean, 
     const ids = new Set(listWithDescendants(data.lists, view.id));
     return open.filter((t) => t.list_id !== null && ids.has(t.list_id));
   }
+  if (view.kind === "week") return open.filter((t) => horizonWeek(t.horizon) === view.id && shownIn("today")(t));
   switch (view.id) {
     case "all":
       return open.filter(shownIn("all"));
@@ -302,7 +318,8 @@ export function groupTasks(
       return groups.filter((g) => g.tasks.length || keepEmpty.includes(g.key));
     }
     default:
-      return [make("all", "", view.kind === "list" ? { list_id: view.id } : {}, () => true)];
+      // Ungrouped: a task dropped in from elsewhere takes on what the view stands for (Today: today).
+      return [make("all", "", defaultsForView(view, today), () => true)];
   }
 }
 
@@ -365,6 +382,7 @@ export function countOpen(view: ViewRef, data: Data, today = todayKey()): number
 /** Default fields for a task created inside a view. */
 export function defaultsForView(view: ViewRef, today = todayKey()): Partial<Task> {
   if (view.kind === "list") return { list_id: view.id };
+  if (view.kind === "week") return { horizon: `week:${view.id}` };
   if (view.kind === "smart") {
     if (view.id === "today") return { start_date: today };
     if (view.id === "next7") return { start_date: today };

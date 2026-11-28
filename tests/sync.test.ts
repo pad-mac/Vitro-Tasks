@@ -193,6 +193,19 @@ describe.skipIf(!url)("sync", () => {
     expect((await loadAll<Task>(a, "tasks")).find((t) => t.id === "h1")).toMatchObject({ start_date: "2026-11-27", horizon: null });
   });
 
+  it("carries a font file (a large settings row) and the choice of it to the other device", async () => {
+    const a = await memoryDb();
+    const b = await memoryDb();
+    const data = "A".repeat(560_000);
+    await put(a, "settings", { id: "font:file:abc12345", value: JSON.stringify({ name: "Test Sans", data }) }, 8000);
+    await put(a, "settings", { id: "font:title", value: "abc12345" }, 8000);
+    await syncOnce(a, cfg);
+    await syncOnce(b, cfg);
+    const rows = await loadAll<{ id: string; value: string }>(b, "settings");
+    expect(rows.find((r) => r.id === "font:title")?.value).toBe("abc12345");
+    expect(JSON.parse(rows.find((r) => r.id === "font:file:abc12345")!.value).data).toHaveLength(560_000);
+  });
+
   it("carries repeat rules between devices", async () => {
     const a = await memoryDb();
     const b = await memoryDb();

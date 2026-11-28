@@ -53,6 +53,13 @@ export async function hideCurrentWindow(): Promise<void> {
   await getCurrentWindow().hide();
 }
 
+/** Registers the global shortcut that brings the app to the front ("": none). Throws if it is taken. */
+export async function setShowAppShortcut(shortcut: string): Promise<void> {
+  if (!isTauri()) return;
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("set_show_shortcut", { shortcut });
+}
+
 /** Registers the global quick add shortcut. Throws with a readable message if it is taken. */
 export async function setQuickAddShortcut(shortcut: string): Promise<void> {
   if (!isTauri()) return;
