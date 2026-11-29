@@ -3,7 +3,7 @@ import { FONT_SLOTS, fontFiles, type FontSlot } from "../lib/fonts";
 import { todayKey } from "../lib/dates";
 import { isMobile, isTauri, saveTextFile } from "../lib/platform";
 import { isTickTickBackup, isVitroCsv } from "../lib/transfer";
-import { ACTIONS, DEFAULT_SHORTCUTS, comboFromEvent, shortcutRecording, type ActionId } from "../lib/shortcuts";
+import { ACTIONS, DEFAULT_SHORTCUTS, comboFromEvent, globalComboFromEvent, shortcutRecording, showGlobalCombo, type ActionId } from "../lib/shortcuts";
 import { TEXT_SIZES, hiddenSmartViews, useStore, type ImportResult, type Theme } from "../store";
 import { PALETTES, defaultPalette } from "../lib/palettes";
 import { SMART_VIEWS } from "../lib/views";
@@ -304,6 +304,50 @@ function DataSection() {
   );
 }
 
+/** A global shortcut: recorded from the keys pressed, registered with the system (an error says why not). */
+function GlobalShortcutRow({ label, value, error, onSet, required = false }: { label: string; value: string; error: string | null; onSet: (combo: string) => void; required?: boolean }) {
+  const [recording, setRecording] = useState(false);
+  const [tried, setTried] = useState<string | null>(null);
+  useEffect(() => {
+    if (!recording) return;
+    shortcutRecording.active = true;
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape") return setRecording(false);
+      if ((e.key === "Backspace" || e.key === "Delete") && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
+        // Quick add always has one; the other may be none.
+        if (!required) {
+          setTried(null);
+          onSet("");
+        }
+        return setRecording(false);
+      }
+      const combo = globalComboFromEvent(e);
+      if (!combo) return;
+      setTried(combo);
+      onSet(combo);
+      setRecording(false);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      shortcutRecording.active = false;
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [recording, onSet, required]);
+  return (
+    <>
+      <div className="shortcut-row">
+        <span>{label}</span>
+        <button type="button" className={`kbd-btn ${recording ? "is-recording" : ""}`} disabled={!isTauri()} onClick={() => setRecording(!recording)}>
+          {recording ? "Press keys…" : value ? <kbd>{showGlobalCombo(value)}</kbd> : <span className="faint">None</span>}
+        </button>
+      </div>
+      {error && tried && <p className="form-error">Could not register {showGlobalCombo(tried)}: {error}</p>}
+    </>
+  );
+}
+
 function ShortcutRow({ id, label }: { id: ActionId; label: string }) {
   const shortcuts = useStore((s) => s.shortcuts);
   const setShortcuts = useStore((s) => s.setShortcuts);
@@ -486,11 +530,9 @@ export function Settings({ onClose }: { onClose: () => void }) {
   const update = useStore((s) => s.update);
   const checkUpdate = useStore((s) => s.checkUpdate);
   const installUpdate = useStore((s) => s.installUpdate);
-  const [keys, setKeys] = useState(shortcut);
   const showShortcut = useStore((s) => s.showShortcut);
   const showShortcutError = useStore((s) => s.showShortcutError);
   const setShowShortcut = useStore((s) => s.setShowShortcut);
-  const [showKeys, setShowKeys] = useState(showShortcut);
   const setShortcuts = useStore((s) => s.setShortcuts);
 
   return (
@@ -539,23 +581,14 @@ export function Settings({ onClose }: { onClose: () => void }) {
 
         <section>
           <span className="micro">Quick add</span>
-          <div className="form-row">
-            <label htmlFor="shortcut">Global shortcut</label>
-            <input id="shortcut" value={keys} onChange={(e) => setKeys(e.target.value)} placeholder="Ctrl+Space" />
-            <button type="button" className="btn" disabled={!isTauri() || !keys.trim()} onClick={() => void setShortcut(keys.trim())}>
-              Apply
-            </button>
+          <div className="shortcuts">
+            <GlobalShortcutRow label="Quick add (global)" value={shortcut} error={shortcutError} onSet={(c) => void setShortcut(c)} required />
+            <GlobalShortcutRow label="Bring to front (global)" value={showShortcut} error={showShortcutError} onSet={(c) => void setShowShortcut(c)} />
           </div>
-          {shortcutError && <p className="form-error">Could not register “{keys}”: {shortcutError}</p>}
-          <div className="form-row">
-            <label htmlFor="show-shortcut">Bring to front</label>
-            <input id="show-shortcut" value={showKeys} onChange={(e) => setShowKeys(e.target.value)} placeholder="e.g. Ctrl+Alt+V (none)" />
-            <button type="button" className="btn" disabled={!isTauri() || showKeys.trim() === showShortcut} onClick={() => void setShowShortcut(showKeys.trim())}>
-              {showKeys.trim() ? "Apply" : "Remove"}
-            </button>
-          </div>
-          {showShortcutError && <p className="form-error">Could not register “{showKeys}”: {showShortcutError}</p>}
-          <p className="form-hint">A global shortcut that brings Vitro Tasks to the front from any program (empty: none).</p>
+          <p className="form-hint">
+            Global shortcuts work from any program. Click one and press the keys (with Ctrl, Alt, Shift or the Windows key); Backspace removes it, Escape cancels.
+            Windows keeps many Windows-key combinations for itself (Win+E, Win+D, Win+L …): those cannot be taken.
+          </p>
           {!isTauri() && <p className="form-hint">The global shortcut only exists in the desktop app.</p>}
           <p className="form-hint">
             Syntax in every add field: <code>tomorrow 14:00</code> planned · <code>^fri</code> or <code>^24.12.</code> deadline ·{" "}

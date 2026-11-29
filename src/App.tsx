@@ -16,7 +16,7 @@ import { TimelineView } from "./components/TimelineView";
 import { EmptyTrashButton, TrashView } from "./components/TrashView";
 import { Icon, MenuItem, Popover } from "./components/ui";
 import { isMobile, isTauri, onOpenTask, windowAction, windowLabel } from "./lib/platform";
-import { comboFromEvent, hasModifier, isTyping, shortcutRecording, type ActionId } from "./lib/shortcuts";
+import { comboFromEvent, hasModifier, isTyping, shortcutRecording, showGlobalCombo, type ActionId } from "./lib/shortcuts";
 import { orderKey, parseRanks } from "./lib/order";
 import { SMART_VIEWS, groupTasks, hiddenLists, orderedLists, tasksForView, viewTitle, type Group, type ViewRef } from "./lib/views";
 import type { GroupBy, SortBy, Task, ViewMode } from "./shared/schema";
@@ -575,6 +575,7 @@ export function App() {
   const editMode = useStore((s) => (isMobile || s.paneOnce ? "pane" : s.pointerIn === "split" && s.splits[s.view.kind === "calendar" ? "calendar" : "tasks"] ? "popup" : s.editMode(s.view)));
   const shortcut = useStore((s) => s.shortcut);
   const shortcutError = useStore((s) => s.shortcutError);
+  const shortcutFailed = useStore((s) => s.shortcutFailed);
   const narrow = useNarrow();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
@@ -709,9 +710,9 @@ export function App() {
       ) : (
         <Titlebar onSettings={() => setSettingsOpen(true)} />
       )}
-      {shortcutError && !detached && (
+      {shortcutError && shortcutFailed === shortcut && !detached && (
         <button type="button" className="banner" onClick={() => setSettingsOpen(true)}>
-          Quick add shortcut {shortcut} could not be registered ({shortcutError}). Click to choose another one.
+          Quick add shortcut {showGlobalCombo(shortcut)} could not be registered ({shortcutError}). Click to choose another one.
         </button>
       )}
       <div className="workspace" onMouseDown={onWorkspaceDown}>

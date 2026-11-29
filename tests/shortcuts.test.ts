@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { comboFromEvent, parseShortcuts } from "../src/lib/shortcuts";
+import { comboFromEvent, globalComboFromEvent, parseShortcuts, showGlobalCombo } from "../src/lib/shortcuts";
 
 const ev = (key: string, code: string, mods: Partial<KeyboardEvent> = {}) =>
   ({ key, code, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...mods }) as KeyboardEvent;
@@ -23,5 +23,26 @@ describe("parseShortcuts", () => {
   it("fills in defaults and survives bad data", () => {
     expect(parseShortcuts('{"calWeek":"Ctrl+W"}')).toMatchObject({ calWeek: "Ctrl+W", calMonth: "M", switchLayer: "Ctrl+Tab" });
     expect(parseShortcuts("{nope").addTask).toBe("A");
+  });
+});
+
+describe("global shortcuts recorded from the keys pressed", () => {
+  const ev = (code: string, mods: { ctrl?: boolean; alt?: boolean; shift?: boolean; meta?: boolean } = {}) =>
+    ({ code, key: "", ctrlKey: !!mods.ctrl, altKey: !!mods.alt, shiftKey: !!mods.shift, metaKey: !!mods.meta }) as KeyboardEvent;
+  it("names keys as the system registers them, the Windows key as Super", () => {
+    expect(globalComboFromEvent(ev("Space", { ctrl: true }))).toBe("Ctrl+Space");
+    expect(globalComboFromEvent(ev("KeyV", { ctrl: true, alt: true }))).toBe("Ctrl+Alt+V");
+    expect(globalComboFromEvent(ev("KeyK", { shift: true, meta: true }))).toBe("Shift+Super+K");
+    expect(globalComboFromEvent(ev("Digit3", { alt: true }))).toBe("Alt+3");
+    expect(globalComboFromEvent(ev("ArrowUp", { ctrl: true, shift: true }))).toBe("Ctrl+Shift+Up");
+    expect(globalComboFromEvent(ev("F13"))).toBe("F13");
+    expect(showGlobalCombo("Shift+Super+K")).toBe("Shift+Win+K");
+  });
+  it("takes no key alone, no modifier alone, and no key a global shortcut cannot hold", () => {
+    expect(globalComboFromEvent(ev("KeyA"))).toBeNull();
+    expect(globalComboFromEvent(ev("F5"))).toBeNull();
+    expect(globalComboFromEvent(ev("ControlLeft", { ctrl: true }))).toBeNull();
+    expect(globalComboFromEvent(ev("MetaLeft", { meta: true }))).toBeNull();
+    expect(globalComboFromEvent(ev("IntlBackslash", { ctrl: true }))).toBeNull();
   });
 });

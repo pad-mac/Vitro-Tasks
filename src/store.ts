@@ -295,6 +295,8 @@ interface State {
   theme: Theme;
   shortcut: string;
   shortcutError: string | null;
+  /** The quick add shortcut that failed to register (the saved one at start, or one just tried). */
+  shortcutFailed: string | null;
   /** Sync servers set up on this device, in their order; off ones are hidden from every view and not synced. */
   servers: SyncServer[];
   /** Where new lists and Inbox tasks go. */
@@ -671,6 +673,7 @@ export const useStore = create<State>((set, get) => {
     theme: "system",
     shortcut: DEFAULT_SHORTCUT,
     shortcutError: null,
+    shortcutFailed: null,
     showShortcut: "",
     showShortcutError: null,
     servers: [],
@@ -1062,10 +1065,10 @@ export const useStore = create<State>((set, get) => {
     async setShortcut(shortcut) {
       try {
         await setQuickAddShortcut(shortcut);
-        set({ shortcut, shortcutError: null });
+        set({ shortcut, shortcutError: null, shortcutFailed: null });
         await setMeta(db, "quickadd_shortcut", shortcut);
       } catch (e) {
-        set({ shortcutError: e instanceof Error ? e.message : String(e) });
+        set({ shortcutError: e instanceof Error ? e.message : String(e), shortcutFailed: shortcut });
       }
     },
 

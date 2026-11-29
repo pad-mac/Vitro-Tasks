@@ -64,26 +64,31 @@ mod desktop {
             return Err("the other shortcut already uses it".into());
         }
         let manager = app.global_shortcut();
-        if let Some(old) = mine {
-            let _ = manager.unregister(old);
-        }
         let set = |s: Option<Shortcut>, regs: &mut (Option<Shortcut>, Option<Shortcut>)| match action {
             Action::QuickAdd => regs.0 = s,
             Action::ShowApp => regs.1 = s,
         };
-        set(None, &mut regs);
-        let Some(next) = parsed else { return Ok(()) };
-        manager
-            .on_shortcut(next, move |app, _shortcut, event| {
-                if event.state == ShortcutState::Pressed {
-                    match action {
-                        Action::QuickAdd => toggle_quick_add(app),
-                        Action::ShowApp => show_main(app),
+        // The same again: it stays as it is.
+        if parsed.is_some() && parsed == mine {
+            return Ok(());
+        }
+        // The new one first: if it is taken, the old one keeps working.
+        if let Some(next) = parsed {
+            manager
+                .on_shortcut(next, move |app, _shortcut, event| {
+                    if event.state == ShortcutState::Pressed {
+                        match action {
+                            Action::QuickAdd => toggle_quick_add(app),
+                            Action::ShowApp => show_main(app),
+                        }
                     }
-                }
-            })
-            .map_err(|e| e.to_string())?;
-        set(Some(next), &mut regs);
+                })
+                .map_err(|e| e.to_string())?;
+        }
+        if let Some(old) = mine {
+            let _ = manager.unregister(old);
+        }
+        set(parsed, &mut regs);
         Ok(())
     }
 

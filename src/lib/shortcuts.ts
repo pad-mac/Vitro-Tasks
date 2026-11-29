@@ -48,6 +48,46 @@ export function comboFromEvent(e: KeyboardEvent): string | null {
   return parts.join("+");
 }
 
+/** Physical keys as the system's global hotkeys name them (global-hotkey's parser). */
+const GLOBAL_KEYS: Record<string, string> = {
+  Space: "Space", Enter: "Enter", Tab: "Tab", Backspace: "Backspace", Delete: "Delete", Insert: "Insert",
+  Home: "Home", End: "End", PageUp: "PageUp", PageDown: "PageDown",
+  ArrowUp: "Up", ArrowDown: "Down", ArrowLeft: "Left", ArrowRight: "Right",
+  Backquote: "Backquote", Minus: "Minus", Equal: "Equal", BracketLeft: "BracketLeft", BracketRight: "BracketRight",
+  Backslash: "Backslash", Semicolon: "Semicolon", Quote: "Quote", Comma: "Comma", Period: "Period", Slash: "Slash",
+  NumpadAdd: "NumpadAdd", NumpadSubtract: "NumpadSubtract", NumpadMultiply: "NumpadMultiply", NumpadDivide: "NumpadDivide",
+  NumpadDecimal: "NumpadDecimal", NumpadEnter: "NumpadEnter",
+  PrintScreen: "PrintScreen", ScrollLock: "ScrollLock", Pause: "Pause",
+};
+
+/**
+ * A pressed combination as a global shortcut ("Ctrl+Alt+V", "Super+Shift+K"): by the physical
+ * key, as the system registers it; the Windows key is "Super". Null while only modifiers are
+ * held, for keys a global shortcut cannot take, and without a modifier (except F13–F24),
+ * so one key alone never stops working everywhere.
+ */
+export function globalComboFromEvent(e: KeyboardEvent): string | null {
+  const c = e.code;
+  let key: string | null = null;
+  if (/^Key[A-Z]$/.test(c)) key = c.slice(3);
+  else if (/^Digit\d$/.test(c)) key = c.slice(5);
+  else if (/^Numpad\d$/.test(c)) key = c;
+  else if (/^F([1-9]|1\d|2[0-4])$/.test(c)) key = c;
+  else key = GLOBAL_KEYS[c] ?? null;
+  if (!key) return null;
+  const parts: string[] = [];
+  if (e.ctrlKey) parts.push("Ctrl");
+  if (e.altKey) parts.push("Alt");
+  if (e.shiftKey) parts.push("Shift");
+  if (e.metaKey) parts.push("Super");
+  if (!parts.length && !/^F(1[3-9]|2[0-4])$/.test(key)) return null;
+  parts.push(key);
+  return parts.join("+");
+}
+
+/** A global shortcut as shown: the Windows key as "Win". */
+export const showGlobalCombo = (combo: string) => combo.replace(/\b(Super|Meta|Cmd|Command)\b/g, "Win");
+
 /** True while the user is typing somewhere: single-key shortcuts must stay out of the way. */
 export function isTyping(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
