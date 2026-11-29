@@ -1,4 +1,7 @@
-import "@fontsource-variable/inter";
+// Inter as a variable font with both its axes, weight and optical size (small text and titles
+// each get the shapes drawn for their size), and its real italics.
+import "@fontsource-variable/inter/opsz.css";
+import "@fontsource-variable/inter/opsz-italic.css";
 import { applyFonts } from "./lib/fonts";
 import "./styles.css";
 import { StrictMode, useEffect } from "react";
