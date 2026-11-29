@@ -6,7 +6,7 @@ import { KanbanView } from "./components/KanbanView";
 import { ListView } from "./components/ListView";
 import { ListBubble, MobileAdd, MobileBar, MobileTaskSheet, useEdgeSwipe, useTouchGestures } from "./components/Mobile";
 import { SelectBar, SelectHead, UndoButton } from "./components/Select";
-import { PaneKey } from "./components/tasks";
+import { PaneKey, ViewDot } from "./components/tasks";
 import { setBackdrop } from "./lib/backdrop";
 import { watchPress } from "./lib/press";
 import { Settings } from "./components/Settings";
@@ -14,7 +14,7 @@ import { SMART_ICONS, Sidebar } from "./components/Sidebar";
 import { Composer, TaskDetail, TaskPopup } from "./components/TaskDetail";
 import { TimelineView } from "./components/TimelineView";
 import { EmptyTrashButton, TrashView } from "./components/TrashView";
-import { Icon, MenuItem, Popover } from "./components/ui";
+import { Icon, MenuItem, Popover, usePresence } from "./components/ui";
 import { isMobile, isTauri, onOpenTask, windowAction, windowLabel } from "./lib/platform";
 import { comboFromEvent, hasModifier, isTyping, shortcutRecording, showGlobalCombo, type ActionId } from "./lib/shortcuts";
 import { orderKey, parseRanks } from "./lib/order";
@@ -121,7 +121,10 @@ function SplitLead({ view, title }: { view: TaskViewRef; title: string }) {
       title="Show in this pane"
       trigger={
         <span className="split-title">
-          <h1>{title}</h1>
+          <h1>
+            <ViewDot view={view} />
+            {title}
+          </h1>
           <Icon name="chevron" size={13} />
         </span>
       }
@@ -176,7 +179,9 @@ const TaskViews = memo(function TaskViews({ view, split = false }: { view: TaskV
 
   const prefs = useMemo(() => computePrefs(view, lists, settings), [view, lists, settings]);
   const completedView = view.kind === "smart" && view.id === "completed";
-  const mode: ViewMode = completedView ? "list" : prefs.view_mode;
+  // A day's overview is a list in two fixed parts.
+  const dayView = view.kind === "day";
+  const mode: ViewMode = completedView || dayView ? "list" : prefs.view_mode;
   const groups = useMemo(() => {
     const data = { lists, sections, tasks, hidden: hiddenLists(settings), lingering };
     const visible = tasksForView(view, data, showCompleted);
@@ -196,7 +201,10 @@ const TaskViews = memo(function TaskViews({ view, split = false }: { view: TaskV
       <button type="button" className="icon-btn icon-btn-lg" title="Show or hide the lists" onClick={toggleSidebar}>
         <Icon name="sidebar" size={20} />
       </button>
-      <h1 data-tauri-drag-region={detached ? true : undefined}>{title}</h1>
+      <h1 data-tauri-drag-region={detached ? true : undefined}>
+        <ViewDot view={view} />
+        {title}
+      </h1>
     </>
   );
 
@@ -241,15 +249,17 @@ const TaskViews = memo(function TaskViews({ view, split = false }: { view: TaskV
             {!split && <EditModeToggle view={view} />}
             <Popover align="right" title="Group and sort" trigger={<span className="icon-btn icon-btn-lg"><Icon name="sort" size={18} /></span>}>
               {() => (
-                <div className="menu menu-two">
-                  <div>
-                    <span className="cm-label">Group by</span>
-                    {groupOptions(view).map((o) => (
-                      <MenuItem key={o.value} active={o.value === effectiveGroup} onClick={() => void setPrefs(view, { group_by: o.value })}>
-                        {o.label}
-                      </MenuItem>
-                    ))}
-                  </div>
+                <div className={`menu ${dayView ? "" : "menu-two"}`}>
+                  {!dayView && (
+                    <div>
+                      <span className="cm-label">Group by</span>
+                      {groupOptions(view).map((o) => (
+                        <MenuItem key={o.value} active={o.value === effectiveGroup} onClick={() => void setPrefs(view, { group_by: o.value })}>
+                          {o.label}
+                        </MenuItem>
+                      ))}
+                    </div>
+                  )}
                   <div>
                     <span className="cm-label">Sort by</span>
                     {SORTS.map((o) => (
@@ -273,6 +283,8 @@ const TaskViews = memo(function TaskViews({ view, split = false }: { view: TaskV
             <Popover align="right" title="View" trigger={<span className="icon-btn icon-btn-lg"><Icon name="dots" size={18} /></span>}>
               {(close) => (
                 <div className="menu cm">
+                  {!dayView && (
+                    <>
                   <span className="cm-label">View</span>
                   <div className="view-switch" role="tablist" aria-label="View mode">
                     {MODES.map((m) => (
@@ -294,6 +306,8 @@ const TaskViews = memo(function TaskViews({ view, split = false }: { view: TaskV
                     ))}
                   </div>
                   <div className="cm-sep" />
+                    </>
+                  )}
                   <MenuItem onClick={() => { setShowCompleted(!showCompleted); close(); }}>
                     <Icon name="done" size={15} /> {showCompleted ? "Hide Completed" : "Show Completed"}
                   </MenuItem>
@@ -545,6 +559,38 @@ function useTyping() {
   return typing;
 }
 
+/**
+ * The closed sidebar comes out, narrower, when the pointer reaches the
+ * window's left edge, and goes back once it leaves (not while one of its menus is open).
+ */
+function SidebarPeek() {
+  const [open, setOpen] = useState(false);
+  const [shown, closing] = usePresence(open ? true : null, 120);
+  const timer = useRef(0);
+  const later = (f: () => void, ms: number) => {
+    clearTimeout(timer.current);
+    timer.current = window.setTimeout(f, ms);
+  };
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const leave = () => {
+    const tryClose = () => {
+      if (useStore.getState().menu || document.querySelector(".floating")) return later(tryClose, 250);
+      setOpen(false);
+    };
+    later(tryClose, 220);
+  };
+  return (
+    <>
+      <div className="sidebar-edge" onMouseEnter={() => later(() => setOpen(true), 60)} onMouseLeave={() => !open && clearTimeout(timer.current)} />
+      {shown && (
+        <div className="sidebar-peek" onMouseEnter={() => clearTimeout(timer.current)} onMouseLeave={leave}>
+          <Sidebar drawer peek closing={closing} />
+        </div>
+      )}
+    </>
+  );
+}
+
 export function App() {
   const ready = useStore((s) => s.ready);
   const fatal = useStore((s) => s.fatal);
@@ -717,6 +763,7 @@ export function App() {
       )}
       <div className="workspace" onMouseDown={onWorkspaceDown}>
         {taskLayer && !narrow && sidebarOpen && <Sidebar />}
+        {taskLayer && !narrow && !sidebarOpen && !detached && <SidebarPeek />}
         <main className={`main ${side ? "is-split" : ""}`} style={side ? { flexGrow: 1 - splitRatio } : undefined}>
           {view.kind === "calendar" ? <CalendarView /> : <TaskViews view={view} />}
           <UndoButton />

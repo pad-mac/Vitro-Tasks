@@ -12,15 +12,25 @@ export type ViewRef =
   | { kind: "list"; id: string }
   /** One week's list: the tasks with that week (its Monday) as their horizon. */
   | { kind: "week"; id: string }
+  /** One day's overview (opened from the calendar): its timed tasks, then the rest of the day's. */
+  | { kind: "day"; id: string }
   | { kind: "calendar" };
 
 const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const WEEKDAYS_LONG = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const thisWeekMonday = () => horizonWeek(thisWeek(todayKey()));
 const shortDay = (key: string) => `${MONTHS_SHORT[+key.slice(5, 7) - 1]} ${+key.slice(8)}`;
 
 /** A view's name: the list's, the smart view's, or "Week 49" with its days. */
 export function viewTitle(view: Exclude<ViewRef, { kind: "calendar" }>, lists: List[]): string {
   if (view.kind === "list") return lists.find((l) => l.id === view.id)?.name ?? "";
-  if (view.kind === "week") return `Week ${isoWeek(view.id)} · ${shortDay(view.id)} – ${shortDay(addDays(view.id, 6))}`;
+  if (view.kind === "week") return view.id === thisWeekMonday() ? "This Week" : `Week ${isoWeek(view.id)} · ${shortDay(view.id)} – ${shortDay(addDays(view.id, 6))}`;
+  if (view.kind === "day") {
+    const wd = WEEKDAYS_LONG[(new Date(`${view.id}T12:00:00`).getDay() + 6) % 7];
+    const today = todayKey();
+    const rel = view.id === today ? "Today" : view.id === addDays(today, 1) ? "Tomorrow" : view.id === addDays(today, -1) ? "Yesterday" : wd;
+    return `${rel} · ${shortDay(view.id)}${view.id.slice(0, 4) !== today.slice(0, 4) ? ` ${view.id.slice(0, 4)}` : ""}`;
+  }
   return SMART_VIEWS.find((v) => v.id === view.id)?.name ?? "";
 }
 
@@ -54,6 +64,8 @@ export const SMART_DEFAULTS: Record<SmartId, ViewPrefs> = {
 };
 
 const WEEK_DEFAULTS: ViewPrefs = { view_mode: "list", group_by: "none", sort_by: "priority" };
+/** A day's overview is always a list in two parts (timed, then the rest); only its sorting is a setting. */
+const DAY_DEFAULTS: ViewPrefs = { view_mode: "list", group_by: "none", sort_by: "priority" };
 
 /** View mode, grouping and sorting for a view: stored on the list, or in settings for smart views. */
 export function computePrefs(view: ViewRef, lists: List[], settings: Record<string, string>): ViewPrefs {
@@ -62,8 +74,8 @@ export function computePrefs(view: ViewRef, lists: List[], settings: Record<stri
     if (l) return { view_mode: l.view_mode, group_by: l.group_by, sort_by: l.sort_by };
   }
   // Week lists share one setting (default: no grouping, by priority).
-  const id = view.kind === "smart" ? view.id : view.kind === "week" ? "week" : "all";
-  const base = id === "week" ? WEEK_DEFAULTS : SMART_DEFAULTS[id as SmartId];
+  const id = view.kind === "smart" ? view.id : view.kind === "week" || view.kind === "day" ? view.kind : "all";
+  const base = id === "week" ? WEEK_DEFAULTS : id === "day" ? DAY_DEFAULTS : SMART_DEFAULTS[id as SmartId];
   try {
     const raw = settings[`view:${id}`];
     return raw ? { ...base, ...(JSON.parse(raw) as Partial<ViewPrefs>) } : base;
@@ -144,6 +156,13 @@ export function tasksForView(view: ViewRef, data: Data, showCompleted: boolean, 
     return open.filter((t) => t.list_id !== null && ids.has(t.list_id));
   }
   if (view.kind === "week") return open.filter((t) => horizonWeek(t.horizon) === view.id && shownIn("today")(t));
+  if (view.kind === "day") {
+    // What the calendar shows on that day, repeating tasks' later occurrences included.
+    const seen = new Set<string>();
+    return entriesForDay(withRepeats(open.filter(shownIn("calendar")), view.id, view.id), view.id)
+      .map((e) => e.task)
+      .filter((t) => !seen.has(t.id) && !!seen.add(t.id));
+  }
   switch (view.id) {
     case "all":
       return open.filter(shownIn("all"));
@@ -178,6 +197,8 @@ export interface Group {
   /** Fields a task receives when it is dropped into this group (kanban) or added here. */
   patch: Partial<Task>;
   tone?: "overdue";
+  /** A list's group: its colour (for the dot before its name). */
+  color?: string;
 }
 
 /** A task's bucket by its planned date, or by its horizon when it has none. */
@@ -265,6 +286,14 @@ export function groupTasks(
     const sorted = tasks.filter(pick).sort(cmp);
     return { key, label, patch, tone, tasks: custom ? applyRanks(sorted, custom) : sorted };
   };
+  if (view.kind === "day") {
+    // Timed first (by time, the planned one or the deadline's), then the rest of the day.
+    const at = (t: Task) => [t.start_date === view.id && !(t.end_date && t.end_date > t.start_date) ? t.start_time : null, t.deadline_date === view.id ? t.deadline_time : null].filter(Boolean).sort()[0] ?? null;
+    const timed = make("timed", "Scheduled", { start_date: view.id }, (t) => !!at(t));
+    timed.tasks = tasks.filter((t) => !!at(t)).sort((a, b) => (a.status !== b.status ? a.status - b.status : at(a)! < at(b)! ? -1 : at(a)! > at(b)! ? 1 : a.position - b.position));
+    const rest = make("allday", "All Day", { start_date: view.id, start_time: null, end_time: null }, (t) => !at(t));
+    return [timed, rest];
+  }
   let groupBy = prefs.group_by;
   // Sections only exist inside one concrete list.
   if (groupBy === "section" && view.kind !== "list") groupBy = "none";
@@ -285,10 +314,11 @@ export function groupTasks(
       return [3, 2, 1, 0].map((p) => make(`p${p}`, PRIORITY_LABELS[p], { priority: p }, (t) => t.priority === p));
     case "list": {
       const groups = [
-        make("inbox", "Inbox", { list_id: null, section_id: null }, (t) => t.list_id === null),
-        ...orderedLists(data.lists).map((l) =>
-          make(l.id, l.name, { list_id: l.id, section_id: null }, (t) => t.list_id === l.id),
-        ),
+        { ...make("inbox", "Inbox", { list_id: null, section_id: null }, (t) => t.list_id === null), color: "var(--faint)" },
+        ...orderedLists(data.lists).map((l) => ({
+          ...make(l.id, l.name, { list_id: l.id, section_id: null }, (t) => t.list_id === l.id),
+          color: l.color,
+        })),
       ];
       return groups.filter((g) => g.tasks.length);
     }
@@ -383,6 +413,7 @@ export function countOpen(view: ViewRef, data: Data, today = todayKey()): number
 export function defaultsForView(view: ViewRef, today = todayKey()): Partial<Task> {
   if (view.kind === "list") return { list_id: view.id };
   if (view.kind === "week") return { horizon: `week:${view.id}` };
+  if (view.kind === "day") return { start_date: view.id };
   if (view.kind === "smart") {
     if (view.id === "today") return { start_date: today };
     if (view.id === "next7") return { start_date: today };

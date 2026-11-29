@@ -6,10 +6,10 @@ import { formatDateTime, todayKey } from "../lib/dates";
 import { horizonOverdue } from "../lib/horizon";
 import { matchList, parseQuick } from "../lib/quickparse";
 import { dateForRule } from "./RepeatPicker";
-import { PRIORITY_LABELS, orderedLists, subtasksOf } from "../lib/views";
+import { PRIORITY_LABELS, subtasksOf } from "../lib/views";
 import type { Task } from "../shared/schema";
 import { useStore } from "../store";
-import { Check, DateField, DeadlineField, FadeText, Flag, FloatingPanel, Icon, MenuItem, Popover, Rich, usePresence } from "./ui";
+import { Check, DateField, DeadlineField, FadeText, Flag, FloatingPanel, Icon, ListChooser, MenuItem, Popover, Rich, usePresence } from "./ui";
 import { hasLink } from "../lib/rich";
 
 /**
@@ -157,18 +157,13 @@ function ListPicker({ listId, onPick, prefer = "above" }: { listId: string | nul
       }
     >
       {(close) => (
-        <div className="menu menu-scroll">
-          <MenuItem active={!listId} onClick={() => { onPick(null); close(); }}>
-            <Icon name="inbox" size={14} /> Inbox
-          </MenuItem>
-          {orderedLists(lists).map((l) => (
-            <MenuItem key={l.id} active={l.id === listId} onClick={() => { onPick(l.id); close(); }}>
-              <span style={{ paddingLeft: l.depth * 14 }} className="menu-label">
-                <i className="dot" style={{ background: l.color }} /> {l.name}
-              </span>
-            </MenuItem>
-          ))}
-        </div>
+        <ListChooser
+          current={listId}
+          onPick={(id) => {
+            onPick(id);
+            close();
+          }}
+        />
       )}
     </Popover>
   );

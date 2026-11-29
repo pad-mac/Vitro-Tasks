@@ -13,12 +13,12 @@ import { orderKey, parseRanks } from "../lib/order";
 import { ListView } from "./ListView";
 import { SMART_ICONS } from "./Sidebar";
 import { ParsedChips } from "../QuickAdd";
-import { addDays, diffDays, formatDateTime, todayKey } from "../lib/dates";
+import { addDays, diffDays, formatDateTime, minutesOf, todayKey } from "../lib/dates";
 import { horizonLabel } from "../lib/horizon";
 import type { Task } from "../shared/schema";
 import { computePrefs, useStore, viewKey, type TaskViewRef } from "../store";
 import { SuggestList, useListSuggest } from "./ListSuggest";
-import { PaneKey, useCreateTask, type TouchDragDetail } from "./tasks";
+import { PaneKey, ViewDot, useCreateTask, type TouchDragDetail } from "./tasks";
 import { DayPicker, SpanPicker, useSheetGesture, type PropValues } from "./PhonePickers";
 import { TaskDetail } from "./TaskDetail";
 import { Flag, Icon, MenuItem, Popover, usePresence } from "./ui";
@@ -500,7 +500,9 @@ const OFF_MENU = 4;
 const SLOP = 8;
 // Subtasks are held (menu, reorder) in the full-screen editor.
 const SHEET_SUB = ".m-task-sheet.is-full .subtask[data-id]";
-const LONG_PRESS = `.task-row, .card, .cal-chip, .nav-row, .tl-item, .tl-title, .m-week .cal-cell, ${SHEET_SUB}`;
+// Calendar days (the month's, the week view's all-day row) and the week view's hours: holding them adds a task.
+const DAY_CELL = ".m-week .cal-cell[data-day], .week-allday .cal-cell[data-day]";
+const LONG_PRESS = `.task-row, .card, .cal-chip, .nav-row, .tl-item, .tl-title, .m-week .cal-cell, .week-allday .cal-cell, .week-col[data-day], ${SHEET_SUB}`;
 // Calendar entries too: onto another day, or into the list bubble (repeats' later dates have no id and stay put).
 const DRAGGABLE = `.task-row[data-depth="0"], .card, .cal-chip[data-id], ${SHEET_SUB}`;
 // Items that get the task menu.
@@ -516,6 +518,26 @@ export interface DayRange {
   a: string;
   b: string;
 }
+
+/** A time swept on one day of the week view (minutes from midnight, a ≤ b not required). */
+export interface TimeRange {
+  day: string;
+  a: number;
+  b: number;
+}
+
+/** A finger is holding something (a task, a day, a time): the calendar's sideways swipe keeps out of it. */
+let claimed = false;
+export const touchClaimed = () => claimed || holdMenu.isOpen() || document.documentElement.classList.contains("is-touch-dragging");
+
+/** Minutes into the day at height `y` of an hour column (its height is the day's 24 hours), to the quarter hour. */
+export function minutesAt(col: HTMLElement, y: number, round: "nearest" | "down" = "nearest"): number {
+  const r = col.getBoundingClientRect();
+  const m = ((y - r.top) / (r.height / 24)) * 60;
+  const q = round === "down" ? Math.floor(m / 15) * 15 : Math.round(m / 15) * 15;
+  return Math.max(0, Math.min(24 * 60 - 15, q));
+}
+const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 
 /**
  * Touch gestures for the phone.
@@ -541,6 +563,7 @@ export function useTouchGestures() {
     let liftPress: { x: number; y: number } | null = null;
     let drag: DragDriver | null = null;
     let range: DayRange | null = null;
+    let times: (TimeRange & { col: HTMLElement }) | null = null;
     let swallowClickUntil = 0;
 
     const reset = () => {
@@ -549,10 +572,23 @@ export function useTouchGestures() {
       el?.classList.remove("is-lifted");
       el = null;
       armed = false;
+      claimed = !!(held || liftPress || drag || range || times);
+    };
+    const showTimes = () => window.dispatchEvent(new CustomEvent<TimeRange | null>("vitro:timerange", { detail: times && { day: times.day, a: times.a, b: times.b } }));
+    const moveTimes = (y: number) => {
+      if (!times) return;
+      // The end follows the finger by the quarter hour; at least a quarter hour long.
+      const m = minutesAt(times.col, y);
+      const b = m >= times.a ? Math.max(times.a + 15, m) : m;
+      if (b !== times.b) {
+        times.b = b;
+        haptic("selection");
+        showTimes();
+      }
     };
     const showRange = () => window.dispatchEvent(new CustomEvent<DayRange | null>("vitro:dayrange", { detail: range && { ...range } }));
     const moveRange = (x: number, y: number) => {
-      const day = document.elementFromPoint(x, y)?.closest<HTMLElement>(".m-week .cal-cell[data-day]")?.dataset.day;
+      const day = document.elementFromPoint(x, y)?.closest<HTMLElement>(DAY_CELL)?.dataset.day;
       if (range && day && day !== range.b) {
         range.b = day;
         haptic("selection");
@@ -569,6 +605,7 @@ export function useTouchGestures() {
       reset();
       held = null;
       liftPress = null;
+      claimed = holdMenu.isOpen();
       if (e.touches.length !== 1) return;
       const target = e.target as HTMLElement;
       const p = { x: e.touches[0].clientX, y: e.touches[0].clientY };
@@ -581,7 +618,7 @@ export function useTouchGestures() {
         }
         return;
       }
-      const item = target.closest("input, textarea, [contenteditable='true'], .check, .fold, .sel-group") ? null : target.closest<HTMLElement>(LONG_PRESS);
+      const item = target.closest("input, textarea, [contenteditable='true'], .check, .fold, .sel-group, .week-resize, .week-allday-grip") ? null : target.closest<HTMLElement>(LONG_PRESS);
       if (!item) return;
       // Select mode: a hold is a tap. A subtask is not held while the keyboard is up (the editor would shift under the menu).
       if (useStore.getState().selecting && item.matches(TASK_ITEM)) return;
@@ -590,6 +627,7 @@ export function useTouchGestures() {
       start = p;
       liftTimer = window.setTimeout(() => {
         if (!el) return;
+        claimed = true;
         if (el.matches(TASK_ITEM)) {
           holdFromBubble = !!el.closest(".m-bubble");
           held = { draggable: el.matches(DRAGGABLE), mode: "wait", at: start };
@@ -614,6 +652,11 @@ export function useTouchGestures() {
       if (range) {
         e.preventDefault();
         moveRange(t.clientX, t.clientY);
+        return;
+      }
+      if (times) {
+        e.preventDefault();
+        moveTimes(t.clientY);
         return;
       }
       if (liftPress) {
@@ -675,6 +718,14 @@ export function useTouchGestures() {
         el = null;
         showRange();
         moveRange(t.clientX, t.clientY);
+      } else if (el.matches(".week-col") && el.dataset.day) {
+        // Hold an hour and move: the new task's time, from the quarter hour held.
+        const a = minutesAt(el, start.y, "down");
+        times = { day: el.dataset.day, a, b: a + 60, col: el };
+        el.classList.remove("is-lifted");
+        el = null;
+        showTimes();
+        moveTimes(t.clientY);
       } else reset();
     };
     const onEnd = () => {
@@ -702,9 +753,20 @@ export function useTouchGestures() {
         showRange();
         openAddSheet({ start_date: from, end_date: to > from ? to : null });
         swallowClickUntil = Date.now() + 500;
+      } else if (times) {
+        const [a, b] = times.a <= times.b ? [times.a, times.b] : [times.b, times.a + 15];
+        const day = times.day;
+        times = null;
+        showTimes();
+        openAddSheet({ start_date: day, start_time: hhmm(a), end_time: hhmm(Math.min(b, 24 * 60 - 1)) });
+        swallowClickUntil = Date.now() + 500;
       } else if (armed && el) {
         if (el.matches(".cal-cell") && el.dataset.day) openAddSheet({ start_date: el.dataset.day });
-        else openWebMenu(el);
+        else if (el.matches(".week-col") && el.dataset.day) {
+          // Held without moving: an hour from the half hour held.
+          const a = Math.floor(minutesAt(el, start.y, "down") / 30) * 30;
+          openAddSheet({ start_date: el.dataset.day, start_time: hhmm(a), end_time: hhmm(Math.min(a + 60, 24 * 60 - 1)) });
+        } else openWebMenu(el);
         swallowClickUntil = Date.now() + 500;
       }
       held = null;
@@ -717,6 +779,10 @@ export function useTouchGestures() {
       if (range) {
         range = null;
         showRange();
+      }
+      if (times) {
+        times = null;
+        showTimes();
       }
       if (held) holdMenu.setHot(null);
       held = null;
@@ -748,14 +814,27 @@ export function useTouchGestures() {
   }, []);
 }
 
-/** A task dropped on a calendar day: its planned span (or its deadline) moves there, times and length kept. */
-function moveToDay(id: string, kind: "planned" | "deadline", day: string) {
+/**
+ * A task dropped on a calendar day: its planned span (or its deadline) moves there.
+ * `minutes`: undefined keeps its times, null makes it all-day, a number is its new start (its length kept).
+ */
+function moveToDay(id: string, kind: "planned" | "deadline", day: string, minutes?: number | null) {
   const st = useStore.getState();
   const t = st.tasks.find((x) => x.id === id);
   if (!t) return;
-  if (kind === "deadline") return void st.updateTask(id, { deadline_date: day });
+  if (kind === "deadline")
+    return void st.updateTask(id, { deadline_date: day, ...(minutes === undefined ? {} : { deadline_time: minutes === null ? null : hhmm(minutes) }) });
   const shift = t.start_date ? diffDays(t.start_date, day) : 0;
-  void st.updateTask(id, { start_date: day, end_date: t.end_date && t.start_date ? addDays(t.end_date, shift) : null });
+  const patch: Partial<Task> = { start_date: day, end_date: t.end_date && t.start_date ? addDays(t.end_date, shift) : null };
+  if (minutes === null) {
+    patch.start_time = null;
+    patch.end_time = null;
+  } else if (minutes !== undefined) {
+    const len = t.start_time && t.end_time ? Math.max(15, minutesOf(t.end_time) - minutesOf(t.start_time)) : null;
+    patch.start_time = hhmm(minutes);
+    patch.end_time = len ? hhmm(Math.min(24 * 60 - 1, minutes + len)) : null;
+  }
+  void st.updateTask(id, patch);
 }
 
 /** The held task was taken from the list bubble (a drag onto the bubble from elsewhere sorts it in there). */
@@ -807,14 +886,51 @@ function dragCopy(copy: HTMLElement, id: string, from: { x: number; y: number },
   let group: Element | null = null;
   // A calendar day under the finger (when no group is): the task moves to it.
   let day: HTMLElement | null = null;
+  // Over the week view's hours: the time the copy's top edge is at, shown in the day's column.
+  let at: number | null = null;
+  const marker = document.createElement("div");
+  marker.className = "week-draft is-landing";
+  // The copy's own time shows the time it lands at (the marker lies under it).
+  const timeEl = copy.querySelector<HTMLElement>(".week-event-time");
+  const timeWas = timeEl?.textContent ?? "";
+  const task = useStore.getState().tasks.find((t) => t.id === id);
+  const len = kind === "planned" && task?.start_time && task.end_time ? Math.max(15, minutesOf(task.end_time) - minutesOf(task.start_time)) : null;
+  const showTime = (m: number | null) => {
+    if (timeEl) timeEl.textContent = m === null ? timeWas : len ? `${hhmm(m)} – ${hhmm(Math.min(24 * 60 - 1, m + len))}` : hhmm(m);
+  };
   const setDay = (el: HTMLElement | null) => {
     if (el === day) return;
     day?.classList.remove("is-drop-day");
     day = el;
+    if (!day?.matches(".week-col")) {
+      at = null;
+      marker.remove();
+      showTime(null);
+    }
     if (day) {
       day.classList.add("is-drop-day");
       haptic("selection");
     }
+  };
+  const showAt = () => {
+    const col = day?.matches(".week-col") ? day : null;
+    if (!col || !last) {
+      at = null;
+      marker.remove();
+      return;
+    }
+    const top = origin.top + last.y - from.y + shift;
+    const m = minutesAt(col, top);
+    if (m !== at) {
+      if (at !== null) haptic("selection");
+      at = m;
+      const hourH = col.getBoundingClientRect().height / 24;
+      marker.style.top = `${(m / 60) * hourH}px`;
+      marker.style.height = `${Math.max(12, parseFloat(copy.style.height) - 2)}px`;
+      marker.textContent = hhmm(m);
+      showTime(m);
+    }
+    if (marker.parentElement !== col) col.appendChild(marker);
   };
   // The list bubble as a whole, for a task brought to it from elsewhere.
   let bubble: HTMLElement | null = null;
@@ -860,7 +976,8 @@ function dragCopy(copy: HTMLElement, id: string, from: { x: number; y: number },
         return;
       }
     }
-    const dayEl = under ? null : (at?.closest<HTMLElement>(".calendar [data-day], .calendar [data-drop-day]") ?? null);
+    // A week's number takes the task into that week's list.
+    const dayEl = under ? null : (at?.closest<HTMLElement>(".calendar [data-day], .calendar [data-drop-day], .calendar .cal-weeknum[data-weeknum]") ?? null);
     if (dayEl) {
       // A day takes over from a list's group.
       if (group) {
@@ -868,6 +985,7 @@ function dragCopy(copy: HTMLElement, id: string, from: { x: number; y: number },
         useStore.getState().setDropHint(null);
       }
       setDay(dayEl);
+      showAt();
       return;
     }
     if (under) setDay(null);
@@ -913,6 +1031,7 @@ function dragCopy(copy: HTMLElement, id: string, from: { x: number; y: number },
     useStore.getState().setDropHint(null);
     setDay(null);
     setBubble(null);
+    marker.remove();
   };
   const end = (glide: boolean) => {
     if (done) return;
@@ -951,8 +1070,12 @@ function dragCopy(copy: HTMLElement, id: string, from: { x: number; y: number },
     drop() {
       hover();
       const target = day?.dataset.day ?? day?.dataset.dropDay;
+      // Into the hours: at the time shown; into the week view's all-day row: all-day; onto a month's day: times kept.
+      const minutes = day?.matches(".week-col") ? at : day?.closest(".week-allday") ? null : undefined;
+      const week = day?.dataset.weeknum;
       if (bubble) moveIntoBubble(id);
-      else if (target) moveToDay(id, kind, target);
+      else if (week) void useStore.getState().updateTask(id, { horizon: `week:${week}` });
+      else if (target) moveToDay(id, kind, target, minutes);
       else if (group) send("vitro:touchdrop", group);
       end(true);
     },
@@ -1094,7 +1217,10 @@ function BubbleBody() {
           className="m-bubble-pick"
           trigger={
             <span className="m-bubble-title">
-              <b>{title}</b>
+              <b>
+                <ViewDot view={view} />
+                {title}
+              </b>
               <Icon name="chevron" size={12} />
             </span>
           }

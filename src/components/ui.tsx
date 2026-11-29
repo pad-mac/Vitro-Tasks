@@ -14,7 +14,8 @@ import {
   todayKey,
 } from "../lib/dates";
 import { horizonLabel, horizonWeek, thisWeek } from "../lib/horizon";
-import { openExternal } from "../lib/platform";
+import { isMobile, openExternal } from "../lib/platform";
+import { childLists, orderedLists } from "../lib/views";
 import { describeRepeat } from "../lib/repeat";
 import { RepeatPanel, dateForRule } from "./RepeatPicker";
 import { richParts } from "../lib/rich";
@@ -27,6 +28,12 @@ import { locationLink, parseInline, type Inline } from "../lib/markdown";
 // the set stays geometric and even.
 const PATHS: Record<string, ReactNode> = {
   list: <path d="M3 4.5h10M3 8h10M3 11.5h10" />,
+  search: (
+    <>
+      <circle cx="7" cy="7" r="4.25" />
+      <path d="M10.2 10.2 13.5 13.5" />
+    </>
+  ),
   board: (
     <>
       <rect x="2.5" y="2.5" width="3" height="11" rx="1.2" />
@@ -405,6 +412,13 @@ export function Popover({
   const ref = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  // Placed once: from then on it may glide to a new place (the phone's keyboard).
+  const [placed, setPlaced] = useState(false);
+  useEffect(() => {
+    if (!pos) return setPlaced(false);
+    const f = requestAnimationFrame(() => setPlaced(true));
+    return () => cancelAnimationFrame(f);
+  }, [!!pos]);
 
   const place = () => {
     const t = ref.current?.getBoundingClientRect();
@@ -461,11 +475,17 @@ export function Popover({
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey, true);
     window.addEventListener("scroll", onScroll, true);
-    window.addEventListener("resize", () => setOpen(false), { once: true });
+    // A desktop window resized: the menu goes. On the phone a resize is the keyboard coming
+    // or going (a search field in the menu): the menu stays, moving with it.
+    const onResize = () => (isMobile ? place() : setOpen(false));
+    window.addEventListener("resize", onResize);
+    window.visualViewport?.addEventListener("resize", onResize);
     return () => {
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey, true);
       window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", onResize);
+      window.visualViewport?.removeEventListener("resize", onResize);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -477,7 +497,7 @@ export function Popover({
       {shown &&
         createPortal(
           <div
-            className={`pop-panel layer ${closing ? "is-closing" : ""}`}
+            className={`pop-panel layer ${closing ? "is-closing" : ""} ${placed ? "is-placed" : ""}`}
             ref={panel}
             style={{ left: pos?.left ?? 0, top: pos?.top ?? 0, visibility: pos ? undefined : "hidden" }}
             onContextMenu={(e) => e.preventDefault()}
@@ -486,6 +506,115 @@ export function Popover({
           </div>,
           document.body,
         )}
+    </div>
+  );
+}
+
+/**
+ * Choosing a task's list: a search field, then Inbox and the lists in the
+ * sidebar's order. Lists with sublists fold; they start folded as in the
+ * sidebar, and folding here leaves the sidebar as it is. Typing shows the
+ * matching lists (with their parents' names); Enter takes the first.
+ */
+export function ListChooser({ current, onPick, title }: { current: string | null; onPick: (id: string | null) => void; title?: ReactNode }) {
+  const lists = useStore((s) => s.lists);
+  const [q, setQ] = useState("");
+  // Desktop: typing goes straight into the search (once the menu is in place: a hidden field takes no focus).
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (isMobile) return;
+    const f = requestAnimationFrame(() => requestAnimationFrame(() => input.current?.focus({ preventScroll: true })));
+    return () => cancelAnimationFrame(f);
+  }, []);
+  const [folded, setFolded] = useState(() => new Set(lists.filter((l) => l.collapsed).map((l) => l.id)));
+  const query = q.trim().toLowerCase();
+  const rows = useMemo(() => {
+    const all = orderedLists(lists);
+    if (query) {
+      const byId = new Map(lists.map((l) => [l.id, l]));
+      const path = (l: (typeof all)[number]) => {
+        const names = [l.name];
+        for (let p = l.parent_id ? byId.get(l.parent_id) : undefined; p; p = p.parent_id ? byId.get(p.parent_id) : undefined) names.unshift(p.name);
+        return names.join(" › ");
+      };
+      return all.filter((l) => l.name.toLowerCase().includes(query)).map((l) => ({ ...l, depth: 0, label: path(l), kids: false }));
+    }
+    const out: ((typeof all)[number] & { label: string; kids: boolean })[] = [];
+    const hidden = new Set<string>();
+    for (const l of all) {
+      if (l.parent_id && (hidden.has(l.parent_id) || folded.has(l.parent_id))) {
+        hidden.add(l.id);
+        continue;
+      }
+      out.push({ ...l, label: l.name, kids: childLists(lists, l.id).length > 0 });
+    }
+    return out;
+  }, [lists, query, folded]);
+  const inbox = !query || "inbox".includes(query);
+  const fold = (id: string) =>
+    setFolded((f) => {
+      const n = new Set(f);
+      if (!n.delete(id)) n.add(id);
+      return n;
+    });
+  return (
+    <div className="menu list-chooser">
+      {title}
+      <label className="lc-search">
+        <Icon name="search" size={14} />
+        <input
+          ref={input}
+          value={q}
+          placeholder="Search lists"
+          enterKeyHint="go"
+          onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter") return;
+            e.preventDefault();
+            if (rows[0]) onPick(rows[0].id);
+            else if (inbox) onPick(null);
+          }}
+        />
+      </label>
+      <div className="lc-list menu-scroll">
+        {inbox && (
+          <button type="button" className={`menu-item lc-row ${!current ? "is-active" : ""}`} style={{ paddingLeft: 6 }} onClick={() => onPick(null)}>
+            <span className="lc-twist" />
+            <span className="lc-mark">
+              <Icon name="inbox" size={14} />
+            </span>
+            <span className="lc-name">Inbox</span>
+            {!current && <Icon name="check" size={14} />}
+          </button>
+        )}
+        {rows.map((l) => (
+          <button key={l.id} type="button" className={`menu-item lc-row ${l.id === current ? "is-active" : ""}`} style={{ paddingLeft: 6 + l.depth * 16 }} onClick={() => onPick(l.id)}>
+            {l.kids ? (
+              <span
+                role="button"
+                aria-label={folded.has(l.id) ? "Show sublists" : "Hide sublists"}
+                className={`lc-twist twist ${folded.has(l.id) ? "" : "is-open"}`}
+                // Folding keeps the typing in the search field.
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  fold(l.id);
+                }}
+              >
+                <Icon name="chevron" size={12} />
+              </span>
+            ) : (
+              <span className="lc-twist" />
+            )}
+            <span className="lc-mark">
+              <i className="dot" style={{ background: l.color }} />
+            </span>
+            <span className="lc-name">{l.label}</span>
+            {l.id === current && <Icon name="check" size={14} />}
+          </button>
+        ))}
+        {!rows.length && !inbox && <div className="lc-empty">No list called “{q.trim()}”</div>}
+      </div>
     </div>
   );
 }

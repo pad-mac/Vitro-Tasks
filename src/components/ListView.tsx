@@ -2,7 +2,7 @@ import { useState } from "react";
 import { defaultsForView, type Group, type ViewRef } from "../lib/views";
 import type { SortBy } from "../shared/schema";
 import { useStore } from "../store";
-import { AddBar, TaskRow, useReorderTarget } from "./tasks";
+import { AddBar, GhostRow, TaskRow, useReorderTarget } from "./tasks";
 import { GroupSelect } from "./Select";
 import { Icon, InlineInput, MenuItem, Popover } from "./ui";
 
@@ -34,6 +34,7 @@ function GroupBlock({ group, view, sectioned, sort, reorder }: { group: Group; v
             />
           ) : (
             <span className="group-label" onDoubleClick={() => isSection && setRenaming(true)}>
+              {group.color && <i className="dot" style={{ background: group.color }} />}
               {group.label}
             </span>
           )}
@@ -50,7 +51,7 @@ function GroupBlock({ group, view, sectioned, sort, reorder }: { group: Group; v
           )}
         </header>
       )}
-      {!collapsed && group.tasks.map((t) => <TaskRow key={t.id} task={t} showList={view.kind !== "list" || t.list_id !== view.id} />)}
+      {!collapsed && group.tasks.map((t) => (t.ghostOf ? <GhostRow key={t.id} task={t} /> : <TaskRow key={t.id} task={t} showList={view.kind !== "list" || t.list_id !== view.id} />))}
       {!collapsed && group.label && !group.tasks.length && <div className="group-empty">No tasks</div>}
       {!collapsed && drop.line}
     </section>

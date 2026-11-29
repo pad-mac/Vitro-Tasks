@@ -112,12 +112,18 @@ code, kbd { font: calc(12px * var(--ts)) var(--mono); background: var(--active);
 .flip { display: inline-flex; transform: scaleX(-1); }
 .down { display: inline-flex; transform: rotate(90deg); color: var(--muted); }
 .push { margin-left: auto; }
+.nowrap { white-space: nowrap; display: inline-block; }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .vr { width: 1px; height: 16px; background: var(--line); flex: none; }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-thumb { background: transparent; border: 3px solid transparent; background-clip: content-box; border-radius: 6px; }
-/* Only while the pointer is over what scrolls (or the bar is being dragged). */
-:hover::-webkit-scrollbar-thumb { background-color: var(--line); }
+/* Scrollbars show while the pointer is over what scrolls and fade out after it.
+   The thumb takes its colour from the scroller's own --sb: a scroller's :hover in
+   the thumb's selector is not repainted until the bar itself is touched (it got
+   stuck, or showed only over the bar), a change of the scroller's own style is. */
+@property --sb { syntax: "<color>"; inherits: false; initial-value: transparent; }
+:where(html:not(.is-mobile) *) { transition: --sb 220ms ease-out; }
+:where(html:not(.is-mobile) *:hover) { --sb: var(--line); transition-duration: 90ms; }
+::-webkit-scrollbar-thumb { background-color: var(--sb); border: 3px solid transparent; background-clip: content-box; border-radius: 6px; }
 ::-webkit-scrollbar-thumb:hover, ::-webkit-scrollbar-thumb:active { background-color: var(--faint); }
 ::-webkit-scrollbar-corner { background: transparent; }
 
@@ -170,6 +176,12 @@ code, kbd { font: calc(12px * var(--ts)) var(--mono); background: var(--active);
 html.is-resizing, html.is-resizing * { cursor: col-resize !important; user-select: none; }
 .sidebar-wrap.is-drawer { position: absolute; left: 0; top: 0; bottom: 0; z-index: 40; background: var(--bg); box-shadow: var(--shadow); border-right: 0; animation: drawer 160ms cubic-bezier(0.2, 0, 0, 1); }
 @keyframes drawer { from { translate: -24px 0; opacity: 0; } }
+/* The closed sidebar's peek: comes out at the window's left edge, swiftly, and goes back the same way. */
+.sidebar-edge { position: absolute; left: 0; top: 0; bottom: 0; width: 6px; z-index: 38; }
+.sidebar-wrap.is-peek { animation: peek-in 150ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.sidebar-wrap.is-peek.is-closing { animation: peek-out 120ms cubic-bezier(0.4, 0, 1, 1) forwards; }
+@keyframes peek-in { from { translate: -100% 0; } }
+@keyframes peek-out { to { translate: -100% 0; } }
 .drawer-scrim { position: absolute; inset: 0; z-index: 39; background: rgba(0, 0, 0, 0.18); animation: fade var(--fast); }
 .nav-group { display: flex; flex-direction: column; gap: 2px; }
 .nav-title { display: flex; align-items: center; justify-content: space-between; padding: 22px 10px 8px; margin-top: 14px; border-top: 1px solid var(--line-soft); }
@@ -187,7 +199,7 @@ html.is-resizing, html.is-resizing * { cursor: col-resize !important; user-selec
 .nav-more { position: absolute; inset: 0; opacity: 0; pointer-events: none; transition: opacity var(--fast), background var(--fast); }
 .nav-row:hover .nav-more { opacity: 1; pointer-events: auto; }
 .nav-row:hover .nav-end .count { opacity: 0; }
-.nav-row .dot { margin-left: 2px; }
+.nav-dot { flex: none; width: 16px; display: grid; place-items: center; }
 .twist { width: 14px; height: 14px; display: inline-grid; place-items: center; color: var(--faint); flex: none; transition: transform var(--fast), color var(--fast); border-radius: 4px; }
 .twist.is-open { transform: rotate(90deg); }
 .twist:hover { color: var(--text); }
@@ -262,6 +274,18 @@ html.is-resizing, html.is-resizing * { cursor: col-resize !important; user-selec
 @keyframes unpop { to { opacity: 0; scale: 0.985; } }
 .menu { display: flex; flex-direction: column; padding: 6px; min-width: 190px; }
 .menu-scroll { max-height: 320px; overflow-y: auto; }
+/* The list chooser: a search field over the lists (which scroll under it). */
+.list-chooser { min-width: 220px; max-width: 300px; }
+.lc-search { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; margin-bottom: 4px; border-radius: 8px; background: var(--hover); color: var(--faint); }
+.lc-search input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; color: var(--text); font-size: calc(13.5px * var(--ts)); }
+.lc-search input::placeholder { color: var(--faint); }
+.lc-list { max-height: min(320px, calc(100vh - 170px)); }
+.lc-row { width: 100%; gap: 8px; padding-right: 10px; }
+.lc-twist { width: 16px; height: 16px; flex: none; }
+.lc-twist.twist { display: inline-grid; place-items: center; }
+.lc-mark { width: 16px; flex: none; display: grid; place-items: center; color: var(--muted); }
+.lc-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.lc-empty { padding: 8px 10px; color: var(--faint); font-size: calc(12.5px * var(--ts)); }
 .menu-two { flex-direction: row; gap: 6px; min-width: 330px; }
 .menu-two > div { flex: 1; display: flex; flex-direction: column; }
 .menu-two > div + div { border-left: 1px solid var(--line-soft); padding-left: 6px; }
@@ -367,6 +391,10 @@ html.is-resizing, html.is-resizing * { cursor: col-resize !important; user-selec
 .is-mobile .group.is-drop { background: none; }
 .group-head { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 4px; }
 .group-label { font-weight: 600; font-size: calc(14.5px * var(--ts)); }
+/* A list's dot before its name in running text: centred on the capitals (0.36em above the baseline). */
+.group-label .dot, .trash-meta .dot { margin-right: 7px; vertical-align: calc(0.36em - 4px); }
+.trash-meta .dot { width: 7px; height: 7px; margin-right: 5px; vertical-align: calc(0.36em - 3.5px); }
+.view-dot { width: 0.4em; height: 0.4em; margin-right: 0.36em; vertical-align: 0.16em; }
 .tone-overdue .group-label, .tone-overdue .lane-label { color: var(--text); }
 .group-empty { padding: 2px 30px 10px; color: var(--faint); font-size: calc(13px * var(--ts)); }
 .task-row { position: relative; display: flex; align-items: flex-start; gap: 12px; padding: 9px 10px 0; border-radius: 10px; cursor: pointer; transition: background var(--fast); }
@@ -488,17 +516,38 @@ html.is-resizing, html.is-resizing * { cursor: col-resize !important; user-selec
 .month-dow span { padding: 4px 0 6px; text-align: center; font-size: calc(12.5px * var(--ts)); color: var(--faint); }
 /* Week numbers (desktop): a narrow lane beside the month's rows; in the week view, at Monday's line. */
 .month.has-weeknums .month-dow { grid-template-columns: repeat(7, minmax(0, 1fr)) 28px; }
+.month.has-weeknums.wk-left .month-dow { grid-template-columns: 28px repeat(7, minmax(0, 1fr)); }
 .month-dow .month-dow-wk { font-size: calc(10.5px * var(--ts)); }
 .month-row { display: grid; grid-template-columns: minmax(0, 1fr) 28px; min-height: 0; }
+.month.wk-left .month-row { grid-template-columns: 28px minmax(0, 1fr); }
 .month-row > .cal-week { min-height: 0; }
-.cal-weeknum { display: flex; justify-content: center; align-items: flex-start; padding-top: 8px; border-top: 1px solid var(--line-soft); color: var(--faint); font-size: calc(11px * var(--ts)); font-variant-numeric: tabular-nums; transition: background var(--fast), color var(--fast); }
-.cal-weeknum:hover { background: var(--hover); color: var(--text); }
+/* The lane draws its own line towards the days (the days draw only theirs, see .cal-cell). */
+.cal-weeknum { display: flex; flex-direction: column; align-items: center; gap: 6px; padding-top: 8px; border-top: 1px solid var(--line-soft); color: var(--faint); font-size: calc(11px * var(--ts)); font-variant-numeric: tabular-nums; overflow: hidden; transition: background var(--fast), color var(--fast); }
+.cal-weeknum b { font-weight: 500; }
+.wk-right .cal-weeknum:not(.is-inline) { border-left: 1px solid var(--line-soft); }
+.wk-left .cal-weeknum:not(.is-inline) { border-right: 1px solid var(--line-soft); }
+.cal-weeknum.is-current { color: var(--text); }
+.cal-weeknum.is-current b { font-weight: 650; }
+html:not(.is-mobile) .cal-weeknum:hover { background: var(--hover); color: var(--text); }
 .cal-weeknum.is-drop { background: var(--active); color: var(--text); box-shadow: inset 0 0 0 1.5px var(--faint); }
-.cal-weeknum.is-inline { position: absolute; left: 3px; top: 3px; padding: 1px 5px; border: 0; border-radius: 5px; background: var(--hover); font-size: calc(10.5px * var(--ts)); font-weight: 500; z-index: 1; }
-.cal-weeknum.is-inline:hover { background: var(--active); }
-.week-day.is-mon { position: relative; }
-.week.has-weeknums .week-col.is-mon { border-left: 2px solid var(--line); }
-.week.has-weeknums .cal-cell.is-sun { border-right: 2px solid var(--line); }
+/* The tasks of the week's list, as dots in their lists' colours. */
+.cal-weeknum-dots { display: flex; flex-wrap: wrap; justify-content: center; gap: 3px; width: 21px; }
+.cal-weeknum-dots i { width: 5px; height: 5px; border-radius: 50%; }
+/* Week view: the number on Monday's line, half over the day before, just above where the line starts. */
+.week-head { position: relative; }
+.week-nums { position: absolute; top: 0; bottom: 0; left: calc(var(--gutter) - 20px); overflow: hidden; pointer-events: none; clip-path: inset(0 28px 0 0); }
+/* Phone: the bare number, small enough to stay clear of the day numbers; no Monday line in the all-day row (it has no lines). */
+.is-mobile .cal-weeknum.is-inline { padding: 1px 5px; font-size: calc(10px * var(--ts)); line-height: 14px; bottom: 3px; }
+.is-mobile .week.has-weeknums .cal-cell.is-mon { border-left: 0; }
+.week-nums .week-track { height: 100%; }
+.week-nums-cell { position: relative; }
+.cal-weeknum.is-inline { position: absolute; left: 0; bottom: 4px; transform: translateX(-50%); padding: 2px 7px; border: 0; border-radius: 6px; background: var(--hover); color: var(--muted); font-size: calc(11.5px * var(--ts)); font-weight: 500; line-height: 15px; pointer-events: auto; z-index: 1; }
+.week.has-weeknums .cal-weeknum.is-inline { left: 1px; }
+.cal-weeknum.is-inline.is-current { background: var(--active); color: var(--text); font-weight: 600; }
+html:not(.is-mobile) .cal-weeknum.is-inline:hover { background: var(--active); color: var(--text); }
+.side-switch button { font-size: calc(11.5px * var(--ts)); font-weight: 600; }
+.side-switch button.is-on { background: var(--active); color: var(--text); }
+.week.has-weeknums .week-col.is-mon, .week.has-weeknums .cal-cell.is-mon { border-left: 2px solid var(--line); }
 /* A week's list in its all-day area: outlined strips, lower than a span. */
 .cal-weekstrip { position: absolute; z-index: 1; display: flex; align-items: center; height: 16px; padding: 0 7px; border: 1px solid color-mix(in srgb, var(--c) 55%, transparent); border-radius: 5px; color: color-mix(in srgb, var(--c) 55%, var(--text)); font-size: calc(11.5px * var(--ts)); cursor: pointer; min-width: 0; overflow: hidden; white-space: nowrap; background: transparent; transition: background var(--fast); }
 .cal-weekstrip:hover, .cal-weekstrip.is-selected { background: color-mix(in srgb, var(--c) 10%, transparent); }
@@ -510,17 +559,23 @@ html.is-resizing, html.is-resizing * { cursor: col-resize !important; user-selec
 .month-track { display: grid; will-change: transform; }
 .cal-week { position: relative; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); min-height: 0; border-top: 1px solid var(--line-soft); }
 .cal-week.is-allday { border-top: 0; min-height: 30px; }
-.cal-cell { position: relative; border-right: 1px solid var(--line-soft); padding: 30px 4px 3px; display: flex; flex-direction: column; gap: 2px; overflow: hidden; min-height: 0; transition: background var(--fast); }
-.cal-cell:last-of-type { border-right: 0; }
+/* Day lines: every day draws the one on its left, except a row's first day (the
+   week number lane draws its own). One owner per line, whatever else the row holds. */
+.cal-cell { position: relative; border-left: 1px solid var(--line-soft); padding: 30px 4px 3px; display: flex; flex-direction: column; gap: 2px; overflow: hidden; min-height: 0; transition: background var(--fast); }
+.cal-cell.is-first { border-left: 0; }
 .cal-cell.is-out .cal-daynum { color: var(--faint); }
 /* Days gone by: their entries fade (a month's spill-over only greys its numbers). */
 .cal-cell.is-past .cal-chip, .cal-chip.cal-span.is-past, .week-col.is-past .week-event, .week-event.is-past { opacity: 0.55; }
 .cal-cell.is-sel { background: var(--active); }
-.cal-cell.is-drop, .week-col.is-drop { background: var(--active); box-shadow: inset 0 0 0 1.5px var(--focus); }
+.cal-cell.is-drop { background: var(--active); box-shadow: inset 0 0 0 1.5px var(--focus); }
+/* The hour grid shows where the entry lands (.is-landing); the day is only tinted. */
+.week-col.is-drop { background: var(--hover); }
 .cal-daynum { position: absolute; top: 3px; left: 4px; font-size: calc(14px * var(--ts)); font-weight: 500; display: inline-flex; align-items: center; gap: 1px; }
 .cal-daynum em { font-style: normal; padding-left: 4px; margin-right: -5px; }
-.cal-daynum b { font-weight: inherit; width: 26px; height: 26px; display: inline-grid; place-items: center; border-radius: 50%; }
-.cal-daynum.is-today b { background: var(--muted); color: var(--bg); }
+.cal-daynum b { font-weight: inherit; width: 26px; height: 26px; display: inline-grid; place-items: center; border-radius: 50%; transition: background var(--fast); }
+html:not(.is-mobile) button.cal-daynum { z-index: 1; color: inherit; }
+html:not(.is-mobile) button.cal-daynum:hover b { background: var(--active); }
+.cal-daynum.is-today b, html:not(.is-mobile) button.cal-daynum.is-today:hover b { background: var(--muted); color: var(--bg); }
 .cal-chip { display: flex; align-items: center; gap: 5px; height: 20px; flex: none; padding: 0 6px 0 5px; font-size: calc(12.5px * var(--ts)); border-radius: 4px; background: color-mix(in srgb, var(--c) 16%, transparent); border-left: 2.5px solid var(--c); color: color-mix(in srgb, var(--c) 55%, var(--text)); cursor: pointer; min-width: 0; transition: filter var(--fast), background var(--fast); }
 .cal-chip:hover { background: color-mix(in srgb, var(--c) 28%, transparent); }
 .cal-chip.is-selected { background: color-mix(in srgb, var(--c) 40%, transparent); }
@@ -540,6 +595,9 @@ html.is-resizing, html.is-resizing * { cursor: col-resize !important; user-selec
 .ghost-row .icon { flex: none; }
 .ghost-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 .ghost-meta { flex: none; font-size: calc(13px * var(--ts)); color: var(--faint); }
+html:not(.is-mobile) .ghost-row { min-height: 36px; padding: 0 10px; gap: 12px; font-size: calc(14px * var(--ts)); border-radius: 10px; transition: background var(--fast); }
+html:not(.is-mobile) .ghost-row:hover { background: var(--hover); }
+html:not(.is-mobile) .ghost-meta { font-size: calc(12px * var(--ts)); }
 :root { --span-inset: 4px; }
 /* Selection rings in the pickers (chosen day, time, Start / End): one weight. */
 :root { --ring: 1px; }
@@ -564,7 +622,8 @@ html.is-resizing-days .cal-chip { pointer-events: none; }
 .day-sheet .cal-chip { height: 24px; }
 
 .week { flex: 1; display: flex; flex-direction: column; min-height: 0; }
-.week-head, .week-allday, .week-grid { display: grid; grid-template-columns: 58px minmax(0, 1fr); }
+.week { --gutter: 58px; }
+.week-head, .week-allday, .week-grid { display: grid; grid-template-columns: var(--gutter) minmax(0, 1fr); }
 .week-head { flex: none; overflow: hidden; }
 /* Days (with a hidden one at each side): head, all-day row and hours glide together. */
 .week-pane { min-width: 0; overflow: hidden; position: relative; }
@@ -572,10 +631,19 @@ html.is-resizing-days .cal-chip { pointer-events: none; }
 .week-day.is-drop { background: var(--active); box-shadow: inset 0 0 0 1.5px var(--focus); }
 .week-day { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 3px 0 5px; margin: 0 3px 3px; border-radius: 10px; }
 .week-day i { font-size: calc(12.5px * var(--ts)); font-style: normal; color: var(--faint); }
-.week-day b { font-size: calc(15px * var(--ts)); font-weight: 500; width: 28px; height: 28px; display: inline-grid; place-items: center; border-radius: 50%; }
-.week-day.is-today b { background: var(--muted); color: var(--bg); }
+.week-day-num { font-size: calc(15px * var(--ts)); font-weight: 500; width: 28px; height: 28px; display: inline-grid; place-items: center; border-radius: 50%; font-variant-numeric: tabular-nums; transition: background var(--fast); }
+html:not(.is-mobile) .week-day-num:hover { background: var(--active); }
+.week-day.is-today .week-day-num { background: var(--muted); color: var(--bg); }
 .week-day.has-deadline { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--signal) 75%, transparent); }
-.week-allday { flex: none; border-block: 1px solid var(--line-soft); max-height: 150px; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; }
+.week-allday { position: relative; flex: none; box-sizing: content-box; border-block: 1px solid var(--line-soft); overflow: hidden; }
+.week-allday-row .cal-week.is-allday { height: 100%; }
+/* The lower edge: drag it to give the all-day area more or fewer rows. */
+.week-allday-grip { position: absolute; left: 0; right: 0; bottom: 0; height: 6px; cursor: ns-resize; z-index: 2; }
+.week-allday-grip::after { content: ""; position: absolute; left: 50%; bottom: 1px; width: 28px; height: 3px; margin-left: -14px; border-radius: 2px; background: var(--faint); opacity: 0; transition: opacity var(--fast); }
+.week-allday:hover .week-allday-grip::after, html.is-resizing-rows .week-allday-grip::after { opacity: 0.6; }
+.is-mobile .week-allday-grip { height: 12px; touch-action: none; }
+.is-mobile .week-allday-grip::after { opacity: 0.35; }
+html.is-resizing-rows, html.is-resizing-rows * { cursor: ns-resize !important; user-select: none; }
 .week-allday > .week-gutter { padding: 7px 8px 0 0; text-align: right; font-size: calc(11px * var(--ts)); color: var(--faint); }
 .week-allday-row { min-width: 0; touch-action: none; }
 .week-allday .cal-cell { padding-bottom: 5px; }
@@ -597,8 +665,12 @@ html.is-resizing-days .cal-chip { pointer-events: none; }
 .week.is-wrap .week-event .cal-chip-title { white-space: normal; overflow-wrap: anywhere; line-height: 15px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines, 1); -webkit-mask-image: none; mask-image: none; }
 .week-event .cal-chip.is-deadline { background: var(--bg); }
 .week-event-time { display: block; margin-top: 1px; font-size: calc(11px * var(--ts)); line-height: 14px; color: var(--muted); pointer-events: none; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 12px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 12px), transparent); }
-.week-resize { position: absolute; left: 0; right: 0; bottom: 0; height: 7px; cursor: ns-resize; }
+.week-resize { position: absolute; left: 0; right: 0; bottom: 0; height: 7px; cursor: ns-resize; z-index: 1; }
 .week-resize::after { content: ""; position: absolute; left: 50%; bottom: 2px; width: 18px; height: 2px; margin-left: -9px; border-radius: 1px; background: var(--muted); opacity: 0; transition: opacity var(--fast); }
+.week-resize.is-top { top: 0; bottom: auto; }
+.week-resize.is-top::after { top: 2px; bottom: auto; }
+/* Where a dragged entry lands: its outline at the time it gets. */
+.week-draft.is-landing { background: color-mix(in oklab, var(--text) 7%, transparent); border-left: 0; box-shadow: inset 0 0 0 1.5px var(--focus); padding-left: 7px; }
 .week-event:hover .week-resize::after, .week-event.is-resizing .week-resize::after { opacity: 0.7; }
 .week-event.is-resizing { box-shadow: var(--shadow); z-index: 3; }
 .week-draft { position: absolute; left: 2px; right: 3px; border-radius: 5px; background: color-mix(in oklab, var(--text) 10%, transparent); border-left: 2.5px solid var(--focus); color: var(--ink); font-size: calc(11px * var(--ts)); padding: 2px 6px; pointer-events: none; z-index: 2; overflow: hidden; font-variant-numeric: tabular-nums; }
@@ -804,8 +876,8 @@ html:not(.is-mobile) .week-pick:hover { background: var(--active); }
 .time-cols.is-below { position: static; width: auto; margin-top: 8px; box-shadow: none; animation: none; }
 .time-col { display: flex; flex-direction: column; gap: 2px; max-height: 186px; overflow-y: auto; overscroll-behavior: contain; padding-right: 2px; }
 .time-col::-webkit-scrollbar { width: 5px; }
-.time-col::-webkit-scrollbar-thumb { border: 1px solid transparent; border-radius: 3px; background-clip: content-box; background-color: transparent; }
-.time-col:hover::-webkit-scrollbar-thumb { background-color: color-mix(in oklab, var(--faint) 55%, transparent); }
+.time-col::-webkit-scrollbar-thumb { border: 1px solid transparent; border-radius: 3px; background-clip: content-box; }
+.time-col:hover { --sb: color-mix(in oklab, var(--faint) 55%, transparent); }
 .time-col::-webkit-scrollbar-track { background: transparent; }
 .time-col-min { justify-content: flex-start; }
 .time-cell { border: 1px solid transparent; flex: none; height: 28px; border-radius: 9px; font-size: calc(13px * var(--ts)); font-variant-numeric: tabular-nums; color: var(--text); transition: background var(--fast); }
@@ -1031,16 +1103,24 @@ html:not(.is-mobile) .list-view { container: tasks / inline-size; }
 .is-mobile .calendar .view-head { padding-left: 14px; }
 /* Narrow month cells: the title matters more than the time. */
 .is-mobile .cal-cell .cal-chip-time { display: none; }
-.is-mobile .week-scroll { touch-action: pan-y; }
+/* The hours scroll up and down natively; sideways, the days follow the finger (see WeekView). */
+.is-mobile .week-scroll, .is-mobile .week-col { touch-action: pan-y; }
+.is-mobile .week-col { cursor: default; }
+/* A block's edges resize it (the finger is not scrolling there). */
+.is-mobile .week-resize { touch-action: none; height: 10px; }
 /* Phone week and multi-day: a narrower gutter; timed events as tall as they last (not one chip line). */
-.is-mobile .week-head, .is-mobile .week-allday, .is-mobile .week-grid { grid-template-columns: 44px minmax(0, 1fr); }
-.is-mobile .week-hour { right: 4px; padding: 0 2px; font-size: calc(10.5px * var(--ts)); }
-.is-mobile .week-allday > .week-gutter { padding: 6px 4px 0 0; font-size: calc(10px * var(--ts)); }
+/* A narrow time column: hours as "08", the all-day label on two lines. */
+.is-mobile .week { --gutter: 30px; }
+.is-mobile .week-hour { right: 4px; padding: 0 1px; font-size: calc(10.5px * var(--ts)); }
+.is-mobile .week-allday > .week-gutter { padding: 5px 4px 0 0; font-size: calc(9.5px * var(--ts)); line-height: 1.15; }
+.calendar .week-col.is-drop-day { background: var(--hover); box-shadow: none; border-radius: 0; }
 .is-mobile .week-day { margin: 0 1px 3px; }
 .is-mobile .week-day i { font-size: calc(11px * var(--ts)); }
-.is-mobile .week-day b { width: 26px; height: 26px; font-size: calc(14px * var(--ts)); }
+.is-mobile .week-day-num { width: 26px; height: 26px; font-size: calc(14px * var(--ts)); }
 .is-mobile .week-event .cal-chip { height: 100%; padding: 2px 3px 0 5px; }
 .is-mobile .week-event .cal-chip-line { height: 15px; }
+.is-mobile .floating-copy.cal-chip.is-block { padding: 2px 3px 0 5px; }
+.floating-copy.cal-chip.is-block .cal-chip-line { height: 15px; }
 .is-mobile .week-event-time { font-size: calc(10.5px * var(--ts)); line-height: 13px; }
 
 /* Long press lifts the item; a drag carries a copy of it. */
@@ -1050,6 +1130,11 @@ html:not(.is-mobile) .list-view { container: tasks / inline-size; }
 :root[data-theme="dark"] { --glass: rgba(98, 98, 104, 0.4); --glass-line: rgba(255, 255, 255, 0.1); --hm-bg: rgba(58, 58, 62, 0.92); }
 /* Lifted and dragged tasks: solid, no see-through. */
 .floating-copy { position: fixed; z-index: 310; margin: 0; background: var(--float); border: 0.5px solid var(--line); border-radius: 14px; will-change: transform; transition: transform 220ms cubic-bezier(0.2, 0.9, 0.25, 1), box-shadow 220ms, opacity 160ms; }
+/* A calendar entry's copy keeps its own look (and is fixed: the chips' own position: relative must not win). */
+.floating-copy.cal-chip { position: fixed; border: 0; border-left: 2.5px solid var(--c); border-radius: 5px; background: color-mix(in srgb, var(--c) 24%, var(--bg)); }
+.floating-copy.cal-chip.is-deadline { border: 1px solid color-mix(in srgb, var(--signal) 50%, transparent); background: var(--bg); }
+.floating-copy.cal-chip.is-timed { border-left: 0; background: var(--bg); }
+.floating-copy.cal-chip.is-block { display: block; padding-top: 2px; }
 .drag-ghost { pointer-events: none; transition: none; box-shadow: 0 14px 36px rgba(0, 0, 0, 0.2); }
 .drag-ghost.is-catching { transition: transform 140ms cubic-bezier(0.2, 0.9, 0.25, 1); }
 .drag-ghost.is-landing { transition: transform 180ms cubic-bezier(0.2, 0.9, 0.25, 1), box-shadow 180ms, opacity 160ms; box-shadow: none; }
@@ -1312,6 +1397,12 @@ html:not(.is-mobile) .list-view { container: tasks / inline-size; }
 .is-mobile .pop-panel .menu { padding: 6px; min-width: 214px; }
 .is-mobile .pop-panel .menu-item { min-height: 44px; padding: 0 12px; gap: 12px; border-radius: 10px; font-size: calc(16px * var(--ts)); }
 .is-mobile .pop-panel .menu-item > .icon, .is-mobile .pop-panel .menu-item > .flag-icon { width: 17px; height: 17px; }
+/* Phone: the list chooser's rows are closer together; its search field types at 16px (no zoom). */
+.is-mobile .pop-panel .list-chooser .lc-row, .is-mobile .floating .list-chooser .lc-row { min-height: 38px; padding-block: 0; }
+.is-mobile .list-chooser .lc-search { height: 40px; border-radius: 12px; margin-bottom: 6px; }
+.is-mobile .list-chooser .lc-search input { font-size: 16px; }
+/* Moves with the keyboard (once in place: it does not fly in from the corner). */
+.is-mobile .pop-panel.is-placed { transition: top 240ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 /* Compact: the whole month fits above or below the field that opened it. */
 /* Phone date picker: compact (a third less tall than a full-size calendar), and never under the status bar. */
 .is-mobile .date-pop { width: min(300px, calc(100vw - 24px)); padding: 8px 8px 8px; }
@@ -1411,8 +1502,15 @@ html:not(.is-mobile) .list-view { container: tasks / inline-size; }
 .m-month-scroll.no-snap, .m-month-scroll.is-split { scroll-snap-type: none; }
 .m-week .cal-week { flex: 1; height: 100%; border-top: 1px solid var(--line-soft); }
 .m-week:first-child .cal-week { border-top: 0; }
+/* Week numbers: a narrow lane beside the weeks, without lines down it (the phone's month has none). */
+.m-month.has-weeknums .month-dow { grid-template-columns: repeat(7, minmax(0, 1fr)) 22px; }
+.m-month.has-weeknums.wk-left .month-dow { grid-template-columns: 22px repeat(7, minmax(0, 1fr)); }
+.m-week > .cal-weeknum { flex: none; width: 22px; padding-top: 9px; gap: 5px; font-size: calc(10.5px * var(--ts)); }
+.m-week > .cal-weeknum:not(.is-inline) { border-left: 0; border-right: 0; }
+.m-week:first-child > .cal-weeknum { border-top: 0; }
+.m-week > .cal-weeknum .cal-weeknum-dots { width: 13px; gap: 3px; }
 /* No vertical lines; numbers centred; today and the open day as circles. */
-.is-mobile .cal-cell { border-right: 0; padding: 30px 1px 2px; border-radius: 10px; }
+.is-mobile .cal-cell { border-left: 0; padding: 30px 1px 2px; border-radius: 10px; }
 .is-mobile .cal-daynum { left: 50%; top: 4px; transform: translateX(-50%); margin: 0; width: 24px; min-width: 0; height: 24px; padding: 0; border-radius: 50%; font-size: calc(14px * var(--ts)); font-weight: 500; }
 /* The phone's circle is the number's own box (the desktop draws it on the number inside). */
 .is-mobile .cal-daynum { display: inline-grid; place-items: center; gap: 0; }

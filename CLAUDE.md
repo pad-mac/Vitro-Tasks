@@ -90,6 +90,9 @@ The repo is `pad-mac/Vitro-Tasks` (public). Vitro Tasks is Patrick's own task an
 - Order within a day: multi-day spans first (so their bars line up), then deadlines, then untimed tasks by position, then timed ones by time.
 - Completed tasks always come last, newest completion first.
 - `useMinutesNow` is a shared minute clock. Past entries are greyed; out-of-month days grey only their numbers.
+- Grid lines have one owner each, set by an explicit class: every day cell draws its **left** line, the row's first (`is-first`) none, a week-number lane its own. Never `:last-of-type` or similar for lines (it broke when span bars joined the row).
+- Views: `{kind: "day", id}` is a day's overview (Scheduled, then All Day), opened from a day's number; `viewKey` shares one key for all days.
+- Phone week view: the hours scroll natively (`touch-action: pan-y`); sideways the days follow the finger (`useGlide` grab/follow/release). Holds (tasks, days, hours) set `touchClaimed()` so the swipe keeps out.
 
 ## Design rules (his words and standards)
 

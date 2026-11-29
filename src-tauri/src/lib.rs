@@ -17,6 +17,18 @@ mod desktop {
         }
     }
 
+    /// The bring-to-front key: brings the app to the front, or, when it is in front already, minimises it.
+    pub fn toggle_main(app: &AppHandle) {
+        if let Some(w) = app.get_webview_window("main") {
+            let in_front = w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false) && w.is_focused().unwrap_or(false);
+            if in_front {
+                let _ = w.minimize();
+                return;
+            }
+        }
+        show_main(app);
+    }
+
     /// Shows the quick add bar, or hides it if it is already open.
     pub fn toggle_quick_add(app: &AppHandle) {
         let Some(w) = app.get_webview_window("quickadd") else {
@@ -79,7 +91,7 @@ mod desktop {
                     if event.state == ShortcutState::Pressed {
                         match action {
                             Action::QuickAdd => toggle_quick_add(app),
-                            Action::ShowApp => show_main(app),
+                            Action::ShowApp => toggle_main(app),
                         }
                     }
                 })

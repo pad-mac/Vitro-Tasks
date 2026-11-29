@@ -3,10 +3,10 @@ import { useState } from "react";
 import { addDays, deadlineCountdown, formatDateTime, todayKey } from "../lib/dates";
 import { thisWeek } from "../lib/horizon";
 import { isMobile, openLayerWindow, windowAction } from "../lib/platform";
-import { PRIORITY_LABELS, listVisibility, orderedLists } from "../lib/views";
+import { PRIORITY_LABELS, listVisibility } from "../lib/views";
 import { PALETTES, PALETTE_COLORS, defaultPalette } from "../lib/palettes";
 import { useStore, type MenuTarget } from "../store";
-import { DatePickerPanel, Flag, FloatingPanel, Icon, MenuItem, ServerMark, ToggleItem, usePresence } from "./ui";
+import { DatePickerPanel, Flag, FloatingPanel, Icon, ListChooser, MenuItem, ServerMark, ToggleItem, usePresence } from "./ui";
 import { holdMenu, taskElement } from "./HoldMenu";
 
 /** A row of icon buttons (dates, priorities): no heading, the icons say it. */
@@ -31,7 +31,6 @@ function SubHead({ title, onBack, children }: { title: string; onBack: () => voi
 
 function TaskMenu({ id, at, page: initial, close }: { id: string; at: { x: number; y: number }; page?: "date" | "deadline" | "move"; close: () => void }) {
   const task = useStore((s) => s.tasks.find((t) => t.id === id));
-  const lists = useStore((s) => s.lists);
   const update = useStore((s) => s.updateTask);
   const del = useStore((s) => s.deleteTask);
   const duplicate = useStore((s) => s.duplicateTask);
@@ -56,20 +55,14 @@ function TaskMenu({ id, at, page: initial, close }: { id: string; at: { x: numbe
 
   if (page === "move") {
     return (
-      <div className="menu menu-scroll">
-        <SubHead title="Move to" onBack={back} />
-        <div className="cm-sep" />
-        <MenuItem active={!task.list_id} onClick={run(() => update(id, { list_id: null }))}>
-          <Icon name="inbox" size={14} /> Inbox
-        </MenuItem>
-        {orderedLists(lists).map((l) => (
-          <MenuItem key={l.id} active={l.id === task.list_id} onClick={run(() => update(id, { list_id: l.id }))}>
-            <span style={{ paddingLeft: l.depth * 14 }} className="menu-label">
-              <i className="dot" style={{ background: l.color }} /> {l.name}
-            </span>
-          </MenuItem>
-        ))}
-      </div>
+      <ListChooser
+        current={task.list_id}
+        title={<SubHead title="Move to" onBack={back} />}
+        onPick={(listId) => {
+          void update(id, { list_id: listId });
+          close();
+        }}
+      />
     );
   }
   if (page === "date") {

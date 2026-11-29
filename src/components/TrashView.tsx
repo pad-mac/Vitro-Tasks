@@ -67,7 +67,10 @@ function TrashRow({ item }: { item: TrashItem }) {
     <div className="trash-row">
       <div className="trash-text">
         <span className="trash-title">{plainText(task.title) || "Untitled"}</span>
-        <span className="trash-meta">{meta.join(" · ")}</span>
+        <span className="trash-meta">
+          {task.list_id && <i className="dot" style={{ background: list?.color ?? "var(--faint)" }} />}
+          {meta.join(" · ")}
+        </span>
       </div>
       <button type="button" className="btn trash-restore" title="Restore" aria-label="Restore" onClick={() => void restore(task.id)}>
         <Icon name="undo" size={14} />

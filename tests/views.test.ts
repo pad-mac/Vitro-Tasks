@@ -169,3 +169,44 @@ describe("order within a calendar day", () => {
     }
   });
 });
+
+describe("a day's overview", () => {
+  const D = "2026-12-09";
+  const dayTasks = [
+    task({ id: "late", start_date: D, start_time: "18:00" }),
+    task({ id: "early", start_date: D, start_time: "09:00" }),
+    task({ id: "due", deadline_date: D, deadline_time: "12:00" }),
+    task({ id: "allday", start_date: D }),
+    task({ id: "span", start_date: "2026-12-08", end_date: "2026-12-10", start_time: "10:00" }),
+    task({ id: "other", start_date: "2026-12-10", start_time: "08:00" }),
+    task({ id: "dueday", deadline_date: D }),
+  ];
+  const d: Data = { lists, sections, tasks: dayTasks };
+  const view = { kind: "day", id: D } as const;
+
+  it("holds what the calendar shows that day: timed by time first, then the rest", () => {
+    const shown = tasksForView(view, d, false, TODAY);
+    expect(ids(shown)).toBe(["allday", "due", "dueday", "early", "late", "span"].sort().join(""));
+    const groups = groupTasks(shown, { group_by: "list", sort_by: "priority" }, view, d, TODAY);
+    expect(groups.map((g) => g.label)).toEqual(["Scheduled", "All Day"]);
+    expect(groups[0].tasks.map((t) => t.id)).toEqual(["early", "due", "late"]);
+    // A span over several days is all-day on each of them, even with a time.
+    expect(ids(groups[1].tasks)).toBe(["allday", "dueday", "span"].sort().join(""));
+    expect(groups[1].patch).toEqual({ start_date: D, start_time: null, end_time: null });
+  });
+
+  it("shows a repeating task's later occurrence on its day", () => {
+    const weekly = task({ id: "weekly", start_date: "2026-12-02", repeat: "RRULE:FREQ=WEEKLY" });
+    const shown = tasksForView(view, { lists, sections, tasks: [weekly] }, false, TODAY);
+    expect(shown.map((t) => t.ghostOf)).toEqual(["weekly"]);
+  });
+});
+
+describe("grouped by list", () => {
+  it("each list's group carries its colour, the Inbox a grey one", () => {
+    const coloured = lists.map((l) => ({ ...l, color: `#${l.id.length}00` }));
+    const groups = groupTasks(tasksForView({ kind: "smart", id: "all" }, { lists: coloured, sections, tasks }, false, TODAY), { group_by: "list", sort_by: "manual" }, { kind: "smart", id: "all" }, { lists: coloured, sections, tasks }, TODAY);
+    expect(groups.find((g) => g.key === "home")?.color).toBe("#400");
+    expect(groups.find((g) => g.key === "inbox")?.color).toBe("var(--faint)");
+  });
+});

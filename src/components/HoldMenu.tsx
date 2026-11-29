@@ -76,6 +76,8 @@ export function floatingCopy(source: HTMLElement): HTMLElement {
   copy.querySelectorAll(".is-pressed").forEach((el) => el.classList.remove("is-pressed"));
   copy.removeAttribute("data-id");
   copy.classList.add("floating-copy");
+  // A block of the week view's hours (its look comes from the block around it).
+  if (source.closest(".week-event")) copy.classList.add("is-block");
   Object.assign(copy.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
   // Inside the app, so the copy keeps the narrow layout of the row.
   (source.closest(".app") ?? document.body).appendChild(copy);

@@ -3,6 +3,7 @@ import { createContext, useContext, useEffect, useRef, useState, type DragEvent,
 import { deadlineCountdown, formatDateTime, todayKey } from "../lib/dates";
 import { horizonLabel, horizonOverdue, horizonWeek } from "../lib/horizon";
 import { withLocation } from "../lib/markdown";
+import { plainText } from "../lib/rich";
 import { matchList, parseQuick } from "../lib/quickparse";
 import { dateForRule } from "./RepeatPicker";
 import { describeRepeat } from "../lib/repeat";
@@ -17,10 +18,20 @@ import { SelectCircle, selectTap } from "./Select";
 
 export const DRAG_TYPE = "application/x-vitro-task";
 
+/** The list's colour dot before a list view's name (other views have none). */
+export function ViewDot({ view }: { view: { kind: string; id?: string } }) {
+  const color = useStore((s) => (view.kind === "list" ? s.lists.find((l) => l.id === view.id)?.color : undefined));
+  return color ? <i className="dot view-dot" style={{ background: color }} /> : null;
+}
+
 let dragging: string | null = null;
 
 /** The task being dragged right now (drag-over events cannot read the payload). */
 export const draggedTask = () => dragging;
+
+/** Where the dragged entry was grabbed: px below its top edge (a block of the week's hour grid), and its height. */
+let grab = { dy: 0, h: 0 };
+export const dragGrab = () => grab;
 
 export function dragProps(taskId: string, payload = "") {
   return {
@@ -36,10 +47,15 @@ export function dragProps(taskId: string, payload = "") {
       e.dataTransfer.effectAllowed = "move";
       dragging = taskId;
       const el = e.currentTarget as HTMLElement;
+      // A block in the hour grid lands where its top edge is shown, not where the pointer is.
+      const block = el.closest<HTMLElement>(".week-event");
+      const r = block?.getBoundingClientRect();
+      grab = r ? { dy: e.clientY - r.top, h: r.height } : { dy: 0, h: 0 };
       requestAnimationFrame(() => el.classList.add("is-dragging"));
     },
     onDragEnd: (e: DragEvent) => {
       dragging = null;
+      grab = { dy: 0, h: 0 };
       (e.currentTarget as HTMLElement).classList.remove("is-dragging");
       useStore.getState().setDropHint(null);
     },
@@ -313,7 +329,7 @@ export function TaskMeta({ task, showList, dotList }: { task: Task; showList?: b
   const subs = subtasksOf(tasks, task.id);
   const listEl = showList && (
     <span className="meta-list">
-      {dotList && <i className="dot" style={{ background: list?.color ?? "var(--faint)" }} />}
+      <i className="dot" style={{ background: list?.color ?? "var(--faint)" }} />
       {list?.name ?? "Inbox"}
     </span>
   );
@@ -443,5 +459,19 @@ export function TaskRow({ task, showList, depth = 0, parent }: { task: Task; sho
           <TaskRow key={c.id} task={c} depth={depth + 1} parent={task} />
         ))}
     </>
+  );
+}
+
+/** A later occurrence of a repeating task in a day's list (the phone's month, a day's overview): it opens the task, which sits on its current date. */
+export function GhostRow({ task }: { task: Task }) {
+  const select = useStore((s) => s.select);
+  const real = useStore((s) => s.tasks.find((t) => t.id === task.ghostOf));
+  if (!real) return null;
+  return (
+    <button type="button" className="ghost-row" onClick={() => select(real.id)}>
+      <Icon name="repeat" size={14} />
+      <span className="ghost-title">{plainText(task.title) || "Untitled"}</span>
+      <span className="ghost-meta">{describeRepeat(real.repeat, real.start_date ?? real.deadline_date)}</span>
+    </button>
   );
 }

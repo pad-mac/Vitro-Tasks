@@ -158,6 +158,10 @@ function ListRow({ list, depth, counts, reorder }: { list: List; depth: number; 
         ) : depth === 0 ? null : (
           <span className="twist-spacer" />
         )}
+        {/* The list's colour before its name, in the smart views' icon column. */}
+        <span className="nav-dot">
+          <i className="dot" style={{ background: list.color }} />
+        </span>
         {renaming ? (
           <InlineInput
             initial={list.name}
@@ -173,7 +177,6 @@ function ListRow({ list, depth, counts, reorder }: { list: List; depth: number; 
           </span>
         )}
         {depth === 0 && <ServerMark id={list.origin} />}
-        <i className="dot" style={{ background: list.color }} />
         {/* The options button takes the count's place on hover, so the name keeps its room. */}
         <span className="nav-end">
           <span className="count">{count > 0 ? count : ""}</span>
@@ -225,7 +228,10 @@ function Resizer() {
   );
 }
 
-export function Sidebar({ drawer = false, onSettings }: { drawer?: boolean; onSettings?: () => void }) {
+/** The closed sidebar's peek (opened at the window's left edge) is narrower than the sidebar. */
+const PEEK_W = 220;
+
+export function Sidebar({ drawer = false, peek = false, closing = false, onSettings }: { drawer?: boolean; peek?: boolean; closing?: boolean; onSettings?: () => void }) {
   // A sync error, or a server that needs an update.
   const syncError = useStore((s) => s.sync.status === "error" || !!s.sync.oldServers?.length);
   const lists = useStore((s) => s.lists);
@@ -248,7 +254,7 @@ export function Sidebar({ drawer = false, onSettings }: { drawer?: boolean; onSe
     return m;
   }, [lists, data]);
   return (
-    <div className={`sidebar-wrap ${drawer ? "is-drawer" : ""}`} style={{ width: drawer ? Math.min(width, 300) : width }}>
+    <div className={`sidebar-wrap ${drawer ? "is-drawer" : ""} ${peek ? "is-peek" : ""} ${closing ? "is-closing" : ""}`} style={{ width: peek ? PEEK_W : drawer ? Math.min(width, 300) : width }}>
     <nav className="sidebar">
       <div className="nav-group">
         {SMART_VIEWS.filter((v) => !hiddenSmart.includes(v.id)).map((v) => (

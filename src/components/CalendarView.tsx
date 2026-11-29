@@ -20,14 +20,16 @@ import { horizonWeek } from "../lib/horizon";
 import { entriesForDay, hiddenLists, tasksForView, withRepeats, type DayEntry } from "../lib/views";
 import { describeRepeat } from "../lib/repeat";
 import type { Task } from "../shared/schema";
-import { anchorOf, useStore, type Anchor, type CalMode } from "../store";
-import { dragProps, useDropTarget, useTaskMenu } from "./tasks";
-import { useSwipe } from "./Mobile";
-import { TaskRow } from "./tasks";
+import { anchorOf, useStore, type Anchor, type CalMode, type TaskViewRef } from "../store";
+import { DRAG_TYPE, dragGrab, dragProps, draggedTask, useDropTarget, useTaskMenu } from "./tasks";
+import { minutesAt, openAddSheet, touchClaimed, type TimeRange } from "./Mobile";
+import { GhostRow, TaskRow } from "./tasks";
 import { haptic, isMobile } from "../lib/platform";
 import { FloatingPanel, Icon, MenuItem, Popover } from "./ui";
 
 const HOUR_H = 48;
+/** How far left of the days the week view's week numbers can reach (half a badge). */
+const WEEKNUM_REACH = 20;
 const SNAP = 15;
 const CHIP_H = 22;
 
@@ -141,7 +143,7 @@ function useGlide(size: number, onStep: (dir: number) => void, apply: (px: numbe
   const kick = () => {
     if (!st.current.raf) st.current.raf = requestAnimationFrame(frame);
   };
-  return (delta: number) => {
+  const wheel = (delta: number) => {
     const s = st.current;
     const z = cfg.current.size;
     if (!z) return;
@@ -157,6 +159,47 @@ function useGlide(size: number, onStep: (dir: number) => void, apply: (px: numbe
     }, 110);
     kick();
   };
+  // A finger moves the view with it (stepping as whole steps pass); let go, it glides on to the step its flick points at.
+  const drag = useRef({ base: 0 });
+  return Object.assign(wheel, {
+    grab() {
+      const s = st.current;
+      cancelAnimationFrame(s.raf);
+      s.raf = 0;
+      clearTimeout(s.idle);
+      s.target = s.shown;
+      drag.current.base = s.shown;
+    },
+    /** `dx`: how far the finger has moved since it took hold (to the left: negative). */
+    follow(dx: number) {
+      const s = st.current;
+      const { size: z, onStep: step, apply: put } = cfg.current;
+      if (!z) return;
+      s.shown = s.target = drag.current.base - dx;
+      while (s.shown >= z) {
+        s.shown -= z;
+        s.target -= z;
+        drag.current.base -= z;
+        flushSync(() => step(1));
+      }
+      while (s.shown <= -z) {
+        s.shown += z;
+        s.target += z;
+        drag.current.base += z;
+        flushSync(() => step(-1));
+      }
+      put(s.shown);
+    },
+    /** `vx`: the finger's speed at the end, px per ms. */
+    release(vx: number) {
+      const s = st.current;
+      const z = cfg.current.size;
+      if (!z) return;
+      const flick = Math.max(-7 * z, Math.min(7 * z, -vx * 90));
+      s.target = Math.round((s.shown + flick) / z) * z;
+      kick();
+    },
+  });
 }
 
 
@@ -320,25 +363,47 @@ const STRIP_GAP = 2;
 /** Week strips a month row shows before the rest go into a "+N". */
 const MONTH_STRIPS = 3;
 
-/** Opens a week's list: in the split beside the calendar, or (with the calendar the split) in the main pane. */
-function openWeekList(monday: string) {
+/**
+ * Opens a list from the calendar: in the split beside it on the desktop (or in
+ * the main pane when the calendar is the split), in the floating list on the phone.
+ */
+function openBeside(view: TaskViewRef) {
   const st = useStore.getState();
-  const view = { kind: "week", id: monday } as const;
+  if (isMobile) {
+    st.setBubbleView(view);
+    st.setBubble(true);
+    return;
+  }
   if (st.view.kind !== "calendar") return st.setView(view);
   st.setSplitView(view);
   st.setSplit("calendar", "tasks");
 }
 
+/** A week's list; the current week's is This Week. */
+function openWeekList(monday: string) {
+  openBeside(monday === startOfWeek(todayKey()) ? { kind: "smart", id: "thisweek" } : { kind: "week", id: monday });
+}
+
+/** A day's overview: its timed tasks, then the rest of the day. */
+function openDayList(day: string) {
+  openBeside({ kind: "day", id: day });
+}
+
 /** A week's number: opens its list; a task dropped on it goes into that week. */
-function WeekNumber({ monday, inline = false }: { monday: string; inline?: boolean }) {
+/** Dots a week number shows for its week's list (in their lists' colours), at most. */
+const WEEK_DOTS = 9;
+
+function WeekNumber({ monday, inline = false, dots }: { monday: string; inline?: boolean; dots?: string[] }) {
   const updateTask = useStore((s) => s.updateTask);
   const drop = useDropTarget((id) => void updateTask(id, { horizon: `week:${monday}` }));
   const n = isoWeek(monday);
+  const current = monday === startOfWeek(todayKey());
   return (
     <button
       type="button"
-      className={`cal-weeknum ${inline ? "is-inline" : ""} ${drop.over ? "is-drop" : ""}`}
-      title={`Week ${n}: open its list (drop a task here to put it into this week)`}
+      className={`cal-weeknum ${inline ? "is-inline" : ""} ${current ? "is-current" : ""} ${drop.over ? "is-drop" : ""}`}
+      data-weeknum={monday}
+      title={`${current ? "This week" : `Week ${n}`}: open its list (drop a task here to put it into this week)`}
       onClick={(e) => {
         e.stopPropagation();
         openWeekList(monday);
@@ -346,9 +411,32 @@ function WeekNumber({ monday, inline = false }: { monday: string; inline?: boole
       onPointerDown={(e) => e.stopPropagation()}
       {...drop.props}
     >
-      {inline ? `W${n}` : n}
+      {inline ? (isMobile ? n : `W${n}`) : <b>{n}</b>}
+      {!!dots?.length && (
+        <span className="cal-weeknum-dots" aria-hidden>
+          {dots.slice(0, WEEK_DOTS).map((c, i) => (
+            <i key={i} style={{ background: c }} />
+          ))}
+        </span>
+      )}
     </button>
   );
+}
+
+/** Each week's list (its open tasks), as the colours of their lists, keyed by Monday. */
+function useWeekDots(tasks: Task[], on: boolean) {
+  const lists = useStore((s) => s.lists);
+  return useMemo(() => {
+    const out = new Map<string, string[]>();
+    if (!on) return out;
+    const colour = new Map(lists.map((l) => [l.id, l.color]));
+    for (const t of tasks) {
+      const w = t.status === 0 && !t.parent_id ? horizonWeek(t.horizon) : null;
+      if (!w) continue;
+      (out.get(w) ?? out.set(w, []).get(w)!).push((t.list_id && colour.get(t.list_id)) || "var(--faint)");
+    }
+    return out;
+  }, [tasks, lists, on]);
 }
 
 /** A task of a week's list, as an outlined strip across that week's days (or a "+N" for the rest). */
@@ -399,6 +487,7 @@ function DayCell({
   selected,
   onExpand,
   offset = 0,
+  first = false,
 }: {
   day: string;
   entries: DayEntry[];
@@ -412,6 +501,8 @@ function DayCell({
   onExpand: (day: string, anchor: Anchor) => void;
   /** Room taken by the week's strips above the entries. */
   offset?: number;
+  /** The row's first column: it draws no line on its left (every other day does). */
+  first?: boolean;
 }) {
   const today = todayKey();
   const moveEntry = useMoveEntry();
@@ -422,16 +513,21 @@ function DayCell({
   return (
     <div
       data-day={day}
-      className={`cal-cell ${outside ? "is-out" : ""} ${day < today ? "is-past" : ""} ${isWeekend(day) ? "is-weekend" : ""} ${fromKey(day).getDay() === 0 ? "is-sun" : ""} ${drop.over ? "is-drop" : ""} ${selected ? `is-sel ${selected}` : ""}`}
+      className={`cal-cell ${outside ? "is-out" : ""} ${day < today ? "is-past" : ""} ${isWeekend(day) ? "is-weekend" : ""} ${fromKey(day).getDay() === 1 ? "is-mon" : ""} ${first ? "is-first" : ""} ${drop.over ? "is-drop" : ""} ${selected ? `is-sel ${selected}` : ""}`}
       style={{ paddingTop: (month ? 30 : 4) + offset + lanes * CHIP_H }}
       {...drop.props}
     >
-      {month && (
-        <span className={`cal-daynum ${day === today ? "is-today" : ""}`}>
-          {+day.slice(8) === 1 && !isMobile && <em>{MONTHS_LONG[+day.slice(5, 7) - 1].slice(0, 3)}</em>}
-          <b>{+day.slice(8)}</b>
-        </span>
-      )}
+      {month &&
+        (isMobile ? (
+          <span className={`cal-daynum ${day === today ? "is-today" : ""}`}>
+            <b>{+day.slice(8)}</b>
+          </span>
+        ) : (
+          <button type="button" className={`cal-daynum ${day === today ? "is-today" : ""}`} title="Open this day's tasks" onClick={(e) => { e.stopPropagation(); openDayList(day); }}>
+            {+day.slice(8) === 1 && <em>{MONTHS_LONG[+day.slice(5, 7) - 1].slice(0, 3)}</em>}
+            <b>{+day.slice(8)}</b>
+          </button>
+        ))}
       {shown.map((e) => (
         <Chip key={`${e.task.id}:${e.kind}`} entry={e} />
       ))}
@@ -454,6 +550,7 @@ function WeekRow({
   onExpand,
   n = 7,
   strips = false,
+  offEdges = false,
 }: {
   start: string;
   tasks: Task[];
@@ -464,8 +561,10 @@ function WeekRow({
   onExpand: (day: string, anchor: Anchor) => void;
   /** Number of day columns (narrow windows show fewer days in the week view). */
   n?: number;
-  /** Desktop: each week's list as strips at the top of its all-day area. */
+  /** Each week's pinned list tasks as strips at the top of its all-day area. */
   strips?: boolean;
+  /** The first and last columns are off screen (the week view's glide): their weeks' strips take no room. */
+  offEdges?: boolean;
 }) {
   const days = useMemo(() => Array.from({ length: n }, (_, i) => addDays(start, i)), [start, n]);
   const end = days[n - 1];
@@ -489,10 +588,10 @@ function WeekRow({
       const shown = list.length > cap ? list.slice(0, cap - 1) : list;
       shown.forEach((task, lane) => items.push({ task, monday: w, c0, c1, lane }));
       if (shown.length < list.length) items.push({ task: null, more: list.length - shown.length, monday: w, c0, c1, lane: shown.length });
-      lanes = Math.max(lanes, Math.min(list.length, cap));
+      if (!offEdges || (c1 >= 1 && c0 <= n - 2)) lanes = Math.max(lanes, Math.min(list.length, cap));
     }
     return { items, lanes };
-  }, [strips, tasks, start, end, n, month]);
+  }, [strips, tasks, start, end, n, month, offEdges]);
   const stripsH = weekStrips.lanes ? weekStrips.lanes * (STRIP_H + STRIP_GAP) + 2 : 0;
   // The strips take room from the entries.
   capacity = Math.max(1, capacity - Math.ceil(stripsH / CHIP_H));
@@ -552,6 +651,7 @@ function WeekRow({
           selected={sel(i) ? `${sel(i - 1) ? "" : "sel-l"} ${sel(i + 1) ? "" : "sel-r"}` : false}
           onExpand={onExpand}
           offset={stripsH}
+          first={i === 0}
         />
       ))}
       {weekStrips.items.map((x) => (
@@ -567,13 +667,28 @@ function WeekRow({
 /** The phone's month: a week re-renders only when its own props change (see PhoneMonth). */
 const PhoneWeekRow = memo(WeekRow);
 
+/** Phone: the days a held finger sweeps across (see the touch gestures), for a new task spanning them. */
+function usePhoneSweep(): [string, string] | null {
+  const [sweep, setSweep] = useState<[string, string] | null>(null);
+  useEffect(() => {
+    if (!isMobile) return;
+    const on = (e: Event) => {
+      const r = (e as CustomEvent<{ a: string; b: string } | null>).detail;
+      setSweep(r ? (r.a <= r.b ? [r.a, r.b] : [r.b, r.a]) : null);
+    };
+    window.addEventListener("vitro:dayrange", on);
+    return () => window.removeEventListener("vitro:dayrange", on);
+  }, []);
+  return sweep;
+}
+
 /** Press on an empty day and drag across days; the range opens the new-task card. */
 function useDayRange() {
   const openComposer = useStore((s) => s.openComposer);
   const composer = useStore((s) => s.composer);
   const [sel, setSel] = useState<{ a: string; b: string } | null>(null);
-  // On a touch screen a tap on a day adds a task there; dragging is left to swipes.
-  const tap = useRef<{ x: number; y: number; day: string } | null>(null);
+  // On a touch screen a tap on a day adds a task there (holding and sweeping is the touch gestures').
+  const tap = useRef<{ x: number; y: number; day: string; t: number } | null>(null);
   const cellAt = (x: number, y: number) => document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-day]") ?? null;
   const handlers = {
     onPointerDown: (e: RPointerEvent<HTMLElement>) => {
@@ -581,7 +696,7 @@ function useDayRange() {
       const cell = cellAt(e.clientX, e.clientY);
       if (!cell?.dataset.day) return;
       if (e.pointerType === "touch") {
-        tap.current = { x: e.clientX, y: e.clientY, day: cell.dataset.day };
+        tap.current = { x: e.clientX, y: e.clientY, day: cell.dataset.day, t: Date.now() };
         return;
       }
       try {
@@ -599,7 +714,8 @@ function useDayRange() {
     onPointerUp: (e: RPointerEvent<HTMLElement>) => {
       const t = tap.current;
       tap.current = null;
-      if (t && Math.hypot(e.clientX - t.x, e.clientY - t.y) < 10) {
+      if (t && Date.now() - t.t < 350 && Math.hypot(e.clientX - t.x, e.clientY - t.y) < 10) {
+        if (isMobile) return void openAddSheet({ start_date: t.day });
         const cell = e.currentTarget.querySelector(`[data-day="${t.day}"]`) ?? e.currentTarget;
         openComposer({ start_date: t.day }, anchorOf(cell));
         return;
@@ -669,17 +785,19 @@ export function placeTimed(entries: DayEntry[]): Placed[] {
   return items;
 }
 
-function TimedEvent({ p, past, resizeEnd, onResizeStart }: { p: Placed; past: boolean; resizeEnd: number | null; onResizeStart: (e: RPointerEvent, p: Placed) => void }) {
-  const end = resizeEnd ?? p.end;
+function TimedEvent({ p, past, resized, onResizeStart }: { p: Placed; past: boolean; resized: { start: number; end: number } | null; onResizeStart: (e: RPointerEvent, p: Placed, edge: "start" | "end") => void }) {
+  const start = resized?.start ?? p.start;
+  const end = resized?.end ?? p.end;
   const planned = p.entry.kind === "planned";
-  const height = Math.max(18, ((end - p.start) / 60) * HOUR_H - 2);
+  const height = Math.max(18, ((end - start) / 60) * HOUR_H - 2);
+  const handles = planned && !p.entry.task.ghostOf;
   return (
     <div
-      className={`week-event ${resizeEnd !== null ? "is-resizing" : ""} ${past ? "is-past" : ""}`}
+      className={`week-event ${resized ? "is-resizing" : ""} ${past ? "is-past" : ""}`}
       style={{
         // Wrapped titles stop at the last line that fits (with the time under them), not mid-line.
         ["--lines" as string]: Math.max(1, Math.floor((height - 4 - 14) / 15)),
-        top: (p.start / 60) * HOUR_H,
+        top: (start / 60) * HOUR_H,
         height,
         left: `calc(${(p.col / p.cols) * 100}% + 2px)`,
         width: `calc(${100 / p.cols}% - 5px)`,
@@ -687,28 +805,57 @@ function TimedEvent({ p, past, resizeEnd, onResizeStart }: { p: Placed; past: bo
     >
       <Chip entry={p.entry} timed>
         <span className="week-event-time">
-          {toTime(p.start)}
-          {planned && (p.entry.task.end_time || resizeEnd !== null) ? ` – ${toTime(Math.min(end, 24 * 60 - 1))}` : ""}
+          {toTime(start)}
+          {planned && (p.entry.task.end_time || resized) ? ` – ${toTime(Math.min(end, 24 * 60 - 1))}` : ""}
         </span>
       </Chip>
-      {planned && !p.entry.task.ghostOf && <span className="week-resize" title="Drag to change the duration" onPointerDown={(e) => onResizeStart(e, p)} />}
+      {handles && <span className="week-resize is-top" data-nodrag title="Drag to change the start" onPointerDown={(e) => onResizeStart(e, p, "start")} />}
+      {handles && <span className="week-resize" data-nodrag title="Drag to change the end" onPointerDown={(e) => onResizeStart(e, p, "end")} />}
     </div>
   );
 }
 
 function HourColumn({ day, entries }: { day: string; entries: DayEntry[] }) {
   const ref = useRef<HTMLDivElement>(null);
-  const lastY = useRef(0);
   const moveEntry = useMoveEntry();
   const updateTask = useStore((s) => s.updateTask);
   const openComposer = useStore((s) => s.openComposer);
   const composer = useStore((s) => s.composer);
   const [draft, setDraft] = useState<{ a: number; b: number } | null>(null);
-  const touchTap = useRef<{ x: number; y: number } | null>(null);
-  const [resize, setResize] = useState<{ id: string; start: number; end: number } | null>(null);
+  const touchTap = useRef<{ x: number; y: number; t: number } | null>(null);
+  // Phone: a time being swept on this day (hold an hour and move), for a new task.
+  const [swept, setSwept] = useState<{ a: number; b: number } | null>(null);
+  useEffect(() => {
+    if (!isMobile) return;
+    const on = (e: Event) => {
+      const r = (e as CustomEvent<TimeRange | null>).detail;
+      setSwept(r && r.day === day ? { a: Math.min(r.a, r.b), b: Math.max(r.a + 15, r.b) } : null);
+    };
+    window.addEventListener("vitro:timerange", on);
+    return () => window.removeEventListener("vitro:timerange", on);
+  }, [day]);
+  const [resize, setResize] = useState<{ id: string; start: number; end: number; edge: "start" | "end" } | null>(null);
   const yOf = (clientY: number) => clientY - (ref.current?.getBoundingClientRect().top ?? 0);
   const snap = (y: number) => clampMin(Math.round(((y / HOUR_H) * 60) / SNAP) * SNAP);
-  const drop = useDropTarget((id, kind) => moveEntry(id, kind, day, Math.min(snap(lastY.current), 24 * 60 - SNAP)));
+  // A dragged entry lands with its top edge where it is shown (the block keeps
+  // the point it was grabbed at under the pointer); the column shows where.
+  const [landing, setLanding] = useState<{ a: number; b: number } | null>(null);
+  const landAt = (clientY: number) => {
+    const g = dragGrab();
+    const a = Math.max(0, Math.min(snap(yOf(clientY) - g.dy), 24 * 60 - SNAP));
+    let len = 60;
+    if (g.h) len = Math.max(SNAP, Math.round((((g.h + 2) / HOUR_H) * 60) / SNAP) * SNAP);
+    else {
+      const t = useStore.getState().tasks.find((x) => x.id === draggedTask());
+      if (t?.start_time && t.end_time) len = Math.max(SNAP, minutesOf(t.end_time) - minutesOf(t.start_time));
+    }
+    return { a, b: Math.min(24 * 60, a + len) };
+  };
+  const dropY = useRef(0);
+  const drop = useDropTarget((id, kind) => {
+    setLanding(null);
+    moveEntry(id, kind, day, landAt(dropY.current).a);
+  });
   const placed = useMemo(() => placeTimed(entries), [entries]);
   // Today's entries fade once they are over; earlier days fade as a whole (.week-col.is-past).
   const today = todayKey();
@@ -729,7 +876,8 @@ function HourColumn({ day, entries }: { day: string; entries: DayEntry[] }) {
           b: composer.base.end_time ? minutesOf(composer.base.end_time) : minutesOf(composer.base.start_time) + 60,
         }
       : null;
-  const box = draft ? { a: Math.min(draft.a, draft.b), b: Math.max(draft.a, draft.b) } : pending;
+  const box = draft ? { a: Math.min(draft.a, draft.b), b: Math.max(draft.a, draft.b) } : (swept ?? pending);
+  const shownLanding = drop.over ? landing : null;
 
   return (
     <div
@@ -738,13 +886,24 @@ function HourColumn({ day, entries }: { day: string; entries: DayEntry[] }) {
       className={`week-col ${isWeekend(day) ? "is-weekend" : ""} ${fromKey(day).getDay() === 1 ? "is-mon" : ""} ${day < today ? "is-past" : ""} ${drop.over ? "is-drop" : ""}`}
       {...drop.props}
       onDragOver={(e) => {
-        lastY.current = yOf(e.clientY);
         drop.props.onDragOver(e);
+        if (!e.dataTransfer.types.includes(DRAG_TYPE)) return;
+        const next = landAt(e.clientY);
+        if (!landing || landing.a !== next.a || landing.b !== next.b) setLanding(next);
+      }}
+      onDrop={(e) => {
+        // The drop's own position (the last dragover can be a few pixels behind).
+        dropY.current = e.clientY;
+        drop.props.onDrop(e);
+      }}
+      onDragLeave={(e) => {
+        drop.props.onDragLeave(e);
+        if (!e.currentTarget.contains(e.relatedTarget as Node)) setLanding(null);
       }}
       onPointerDown={(e) => {
         if (e.button !== 0 || (e.target as HTMLElement).closest(".week-event, .floating")) return;
         if (e.pointerType === "touch") {
-          touchTap.current = { x: e.clientX, y: e.clientY };
+          touchTap.current = { x: e.clientX, y: e.clientY, t: Date.now() };
           return;
         }
         capture(e.pointerId);
@@ -753,22 +912,32 @@ function HourColumn({ day, entries }: { day: string; entries: DayEntry[] }) {
       }}
       onPointerMove={(e) => {
         if (draft) setDraft({ ...draft, b: snap(yOf(e.clientY)) });
-        if (resize) setResize({ ...resize, end: Math.max(resize.start + SNAP, snap(yOf(e.clientY))) });
+        if (resize) {
+          const m = snap(yOf(e.clientY));
+          setResize(
+            resize.edge === "end"
+              ? { ...resize, end: Math.max(resize.start + SNAP, m) }
+              : { ...resize, start: Math.max(0, Math.min(resize.end - SNAP, m)) },
+          );
+        }
       }}
       onPointerUp={(e) => {
         const tt = touchTap.current;
         touchTap.current = null;
-        if (tt && Math.hypot(e.clientX - tt.x, e.clientY - tt.y) < 10) {
-          const a = Math.min(Math.floor(yOf(e.clientY) / 30) * 30, 23 * 60);
-          const r = ref.current!.getBoundingClientRect();
-          openComposer(
-            { start_date: day, start_time: toTime(a), end_time: toTime(Math.min(a + 60, 24 * 60 - 1)) },
-            { x: r.left, y: r.top + (a / 60) * HOUR_H, w: r.width, h: HOUR_H },
-          );
+        // A tap (a hold is the touch gestures'): an hour from the half hour tapped.
+        if (tt && Date.now() - tt.t < 350 && Math.hypot(e.clientX - tt.x, e.clientY - tt.y) < 10) {
+          const a = Math.min(Math.floor(minutesAt(ref.current!, e.clientY, "down") / 30) * 30, 23 * 60);
+          openAddSheet({ start_date: day, start_time: toTime(a), end_time: toTime(Math.min(a + 60, 24 * 60 - 1)) });
           return;
         }
         if (resize) {
-          void updateTask(resize.id, { end_time: toTime(Math.min(resize.end, 24 * 60 - 1)) });
+          // The start moves and the end stays (an entry without an end gets the one it was shown with).
+          void updateTask(
+            resize.id,
+            resize.edge === "end"
+              ? { end_time: toTime(Math.min(resize.end, 24 * 60 - 1)) }
+              : { start_time: toTime(resize.start), end_time: toTime(Math.min(resize.end, 24 * 60 - 1)) },
+          );
           setResize(null);
         }
         if (!draft) return;
@@ -798,18 +967,24 @@ function HourColumn({ day, entries }: { day: string; entries: DayEntry[] }) {
           key={`${p.entry.task.id}:${p.entry.kind}`}
           p={p}
           past={isToday && p.end <= nowMin}
-          resizeEnd={resize?.id === p.entry.task.id ? resize.end : null}
-          onResizeStart={(e, item) => {
+          resized={resize?.id === p.entry.task.id ? resize : null}
+          onResizeStart={(e, item, edge) => {
             e.stopPropagation();
             e.preventDefault();
             capture(e.pointerId);
-            setResize({ id: item.entry.task.id, start: item.start, end: item.end });
+            setResize({ id: item.entry.task.id, start: item.start, end: item.end, edge });
           }}
         />
       ))}
+      {shownLanding && (
+        <div className="week-draft is-landing" style={{ top: (shownLanding.a / 60) * HOUR_H, height: Math.max(12, ((shownLanding.b - shownLanding.a) / 60) * HOUR_H - 2) }}>
+          {toTime(shownLanding.a)}
+        </div>
+      )}
       {box && (
         <div className="week-draft" style={{ top: (box.a / 60) * HOUR_H, height: Math.max(12, ((box.b - box.a) / 60) * HOUR_H - 2) }}>
-          {toTime(box.a)} – {toTime(Math.min(box.b, 24 * 60 - 1))}
+          {/* In a narrow column the end goes onto a second line, whole. */}
+          <span className="nowrap">{toTime(box.a)}</span> <span className="nowrap">– {toTime(Math.min(box.b, 24 * 60 - 1))}</span>
         </div>
       )}
     </div>
@@ -855,7 +1030,7 @@ function NowLine() {
 }
 
 /** A day's header in the week view; a task dropped on it goes to that day's all-day row. */
-function WeekDayHead({ day, today, deadline, weekNum = false }: { day: string; today: string; deadline: boolean; weekNum?: boolean }) {
+function WeekDayHead({ day, today, deadline }: { day: string; today: string; deadline: boolean }) {
   const moveEntry = useMoveEntry();
   const drop = useDropTarget((id, kind) => moveEntry(id, kind, day, null));
   const monday = fromKey(day).getDay() === 1;
@@ -866,9 +1041,10 @@ function WeekDayHead({ day, today, deadline, weekNum = false }: { day: string; t
       title={deadline ? "A deadline is due this day" : undefined}
       {...drop.props}
     >
-      {weekNum && monday && <WeekNumber monday={day} inline />}
       <i>{WEEKDAYS[(fromKey(day).getDay() + 6) % 7]}</i>
-      <b>{+day.slice(8)}</b>
+      <button type="button" className="week-day-num" title="Open this day's tasks" onClick={() => openDayList(day)}>
+        {+day.slice(8)}
+      </button>
     </span>
   );
 }
@@ -881,9 +1057,7 @@ function WeekView({ start, n, tasks, onShift, onExpand }: { start: string; n: nu
   const [paneRef, paneW] = useElementWidth<HTMLDivElement>();
   const colW = (paneW || 700) / n;
   const tracks = useRef<(HTMLDivElement | null)[]>([]);
-  const { wrap, weekNums: nums, weekStrips } = useCalPrefs();
-  // Desktop only for now.
-  const weekNums = nums && !isMobile;
+  const { wrap, weekNums, weekStrips } = useCalPrefs();
   // The hour grid with the later occurrences of repeating tasks (the all-day row adds its own).
   const first = days[0];
   const last = days[n + 1];
@@ -891,13 +1065,43 @@ function WeekView({ start, n, tasks, onShift, onExpand }: { start: string; n: nu
   // Days with an open deadline get a frame in the header, whatever the deadline's time.
   const deadlineDays = useMemo(() => new Set(shown.filter((t) => t.status === 0 && t.deadline_date).map((t) => t.deadline_date!)), [shown]);
   const { range, handlers } = useDayRange();
+  // Phone: days swept over in the all-day row (hold a day and move), for a new task spanning them.
+  const sweep = usePhoneSweep();
+  // The all-day area keeps its height (rows of entries; more go into a "+N"); drag its lower edge to change it.
+  const savedRows = useStore((s) => s.calAllDayRows);
+  const setRows = useStore((s) => s.setCalAllDayRows);
+  const [dragRows, setDragRows] = useState<number | null>(null);
+  const rows = dragRows ?? savedRows;
+  const allDayH = rows * CHIP_H + 9;
+  const onGrip = (e: RPointerEvent<HTMLElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const y0 = e.clientY;
+    let cur = rows;
+    const html = document.documentElement;
+    const move = (ev: PointerEvent) => {
+      const next = Math.max(1, Math.min(12, rows + Math.round((ev.clientY - y0) / CHIP_H)));
+      if (next !== cur) setDragRows((cur = next));
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      html.classList.remove("is-resizing-rows");
+      setRows(cur);
+      setDragRows(null);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    html.classList.add("is-resizing-rows");
+  };
   const glide = useGlide(colW, onShift, (px) => {
     for (const t of tracks.current) if (t) t.style.transform = `translateX(${-colW - px}px)`;
   });
-  // From 07:00 (its label in view), or around now when now would be below what that shows.
+  // From 07:00 (its label in view), or around now when now would be below what that shows. The phone starts at 08:00.
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
+    if (isMobile) return void el.scrollTo({ top: 8 * HOUR_H - 10 });
     const from = 7 * HOUR_H - 10;
     const d = new Date();
     const now = (d.getHours() + d.getMinutes() / 60) * HOUR_H;
@@ -908,6 +1112,46 @@ function WeekView({ start, n, tasks, onShift, onExpand }: { start: string; n: nu
     if (e.shiftKey && e.deltaY) glide(wheelPx(e, e.deltaY, colW));
     else if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) glide(wheelPx(e, e.deltaX, colW));
   };
+  // Phone: a sideways swipe moves the days with the finger and settles on a day (up and down scrolls the hours natively).
+  const pan = useRef<{ x: number; y: number; on: boolean; off: boolean; v: number; lx: number; lt: number } | null>(null);
+  const touch = isMobile
+    ? {
+        onTouchStart: (e: React.TouchEvent) => {
+          const t = e.touches[0];
+          pan.current = e.touches.length === 1 && !touchClaimed() ? { x: t.clientX, y: t.clientY, on: false, off: false, v: 0, lx: t.clientX, lt: performance.now() } : null;
+        },
+        onTouchMove: (e: React.TouchEvent) => {
+          const p = pan.current;
+          if (!p || p.off) return;
+          const t = e.touches[0];
+          const dx = t.clientX - p.x;
+          const dy = t.clientY - p.y;
+          if (!p.on) {
+            // A hold (moving a task, sweeping a time) or an up-and-down scroll is no swipe.
+            if (touchClaimed() || (Math.abs(dy) > 8 && Math.abs(dy) >= Math.abs(dx))) return void (p.off = true);
+            if (Math.abs(dx) < 8) return;
+            p.on = true;
+            glide.grab();
+          }
+          const now = performance.now();
+          if (now > p.lt) p.v = 0.6 * ((t.clientX - p.lx) / (now - p.lt)) + 0.4 * p.v;
+          p.lx = t.clientX;
+          p.lt = now;
+          glide.follow(dx);
+        },
+        onTouchEnd: () => {
+          const p = pan.current;
+          pan.current = null;
+          // A finger that stopped before letting go does not flick.
+          if (p?.on) glide.release(performance.now() - p.lt > 90 ? 0 : p.v);
+        },
+        onTouchCancel: () => {
+          const p = pan.current;
+          pan.current = null;
+          if (p?.on) glide.release(0);
+        },
+      }
+    : {};
   const track = (i: number, extra: React.CSSProperties = {}) => ({
     ref: (el: HTMLDivElement | null) => {
       tracks.current[i] = el;
@@ -916,32 +1160,46 @@ function WeekView({ start, n, tasks, onShift, onExpand }: { start: string; n: nu
     style: { width: colW * (n + 2), gridTemplateColumns: `repeat(${n + 2}, ${colW}px)`, transform: `translateX(${-colW}px)`, ...extra },
   });
   return (
-    <div className={`week ${wrap ? "is-wrap" : ""} ${weekNums ? "has-weeknums" : ""}`} onWheel={onWheel}>
+    <div className={`week ${wrap ? "is-wrap" : ""} ${weekNums ? "has-weeknums" : ""}`} onWheel={onWheel} {...touch}>
       <div className="week-head">
         <span className="week-gutter" />
         {/* As wide as the hour grid's days (with or without a scrollbar beside them), so the days line up. */}
         <div className="week-pane" style={{ width: paneW || undefined }}>
           <div {...track(0)}>
             {days.map((d) => (
-              <WeekDayHead key={d} day={d} today={today} deadline={deadlineDays.has(d)} weekNum={weekNums} />
+              <WeekDayHead key={d} day={d} today={today} deadline={deadlineDays.has(d)} />
             ))}
           </div>
         </div>
+        {/* Week numbers sit on Monday's line, half over the day before it: a layer of their own, reaching a little left of the days. */}
+        {weekNums && (
+          <div className="week-nums" style={{ width: (paneW || 700) + WEEKNUM_REACH }}>
+            <div {...track(3, { marginLeft: WEEKNUM_REACH, height: "100%" })}>
+              {days.map((d) => (
+                <span key={d} className="week-nums-cell">
+                  {fromKey(d).getDay() === 1 && <WeekNumber monday={d} inline />}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
-      <div className="week-allday">
+      <div className="week-allday" style={{ height: allDayH }}>
         <span className="week-gutter">all day</span>
         <div className="week-allday-row week-pane" style={{ width: paneW || undefined }} {...handlers}>
-          <div {...track(1, { display: "block" })}>
-            <WeekRow start={days[0]} tasks={tasks} month={false} capacity={99} range={range} onExpand={onExpand} n={n + 2} strips={weekStrips && !isMobile} />
+          <div {...track(1, { display: "block", height: "100%" })}>
+            <WeekRow start={days[0]} tasks={tasks} month={false} capacity={rows} range={sweep ?? range} onExpand={onExpand} n={n + 2} strips={weekStrips} offEdges />
           </div>
         </div>
+        <span className="week-allday-grip" title="Drag to make the all-day area higher or lower" onPointerDown={onGrip} />
       </div>
       <div className="week-scroll" ref={scroller}>
         <div className="week-grid" style={{ height: 24 * HOUR_H }}>
           <div className="week-gutter">
             {Array.from({ length: 24 }, (_, h) => (
               <span key={h} className="week-hour" style={{ top: h * HOUR_H }}>
-                {pad(h)}:00
+                {pad(h)}
+                {isMobile ? "" : ":00"}
               </span>
             ))}
           </div>
@@ -970,22 +1228,26 @@ function MonthView({ top, rows = 6, tasks, titleMonth, onShift, onExpand }: { to
     if (track.current) track.current.style.transform = `translateY(${-rowH - px}px)`;
   });
   const capacity = Math.max(1, Math.floor((rowH - 32) / CHIP_H));
-  const { weekNums, weekStrips } = useCalPrefs();
+  const { weekNums, weekStrips, weekNumSide } = useCalPrefs();
+  const dots = useWeekDots(tasks, weekNums);
+  const wkHead = weekNums && <span className="month-dow-wk" title="Week numbers">Wk</span>;
   return (
-    <div className={`month ${weekNums ? "has-weeknums" : ""}`}>
+    <div className={`month ${weekNums ? `has-weeknums wk-${weekNumSide}` : ""}`}>
       <div className="month-dow">
+        {weekNumSide === "left" && wkHead}
         {WEEKDAYS.map((w) => (
           <span key={w}>{w}</span>
         ))}
-        {weekNums && <span className="month-dow-wk" title="Week numbers">Wk</span>}
+        {weekNumSide === "right" && wkHead}
       </div>
       <div className="month-grid" ref={gridRef} onWheel={(e) => e.deltaY && !e.ctrlKey && !e.shiftKey && glide(wheelPx(e, e.deltaY, rowH))} {...handlers}>
         <div ref={track} className="month-track" style={{ gridTemplateRows: `repeat(${rows + 2}, ${rowH}px)`, height: rowH * (rows + 2), transform: `translateY(${-rowH}px)` }}>
           {Array.from({ length: rows + 2 }, (_, i) => addDays(top, (i - 1) * 7)).map((ws) =>
             weekNums ? (
               <div key={ws} className="month-row">
+                {weekNumSide === "left" && <WeekNumber monday={ws} dots={dots.get(ws)} />}
                 <WeekRow start={ws} tasks={tasks} month titleMonth={titleMonth} capacity={capacity} range={range} onExpand={onExpand} strips={weekStrips} />
-                <WeekNumber monday={ws} />
+                {weekNumSide === "right" && <WeekNumber monday={ws} dots={dots.get(ws)} />}
               </div>
             ) : (
               <WeekRow key={ws} start={ws} tasks={tasks} month titleMonth={titleMonth} capacity={capacity} range={range} onExpand={onExpand} strips={weekStrips} />
@@ -1058,6 +1320,8 @@ function PhoneMonth({
   const quietUntil = useRef(0);
   const weeks = useMemo(() => Array.from({ length: SPAN_WEEKS * 2 + 1 }, (_, i) => addDays(anchor, (i - SPAN_WEEKS) * 7)), [anchor]);
   const focusWeek = focus ? startOfWeek(focus) : null;
+  const { weekNums, weekStrips, weekNumSide } = useCalPrefs();
+  const dots = useWeekDots(tasks, weekNums);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -1242,11 +1506,13 @@ function PhoneMonth({
   const [fy, fm, fd] = (focus ?? today).split("-").map(Number);
 
   return (
-    <div className="month m-month">
+    <div className={`month m-month ${weekNums ? `has-weeknums wk-${weekNumSide}` : ""}`}>
       <div className="month-dow">
+        {weekNums && weekNumSide === "left" && <span className="month-dow-wk" />}
         {WEEKDAYS.map((w) => (
           <span key={w}>{w.slice(0, 1)}</span>
         ))}
+        {weekNums && weekNumSide === "right" && <span className="month-dow-wk" />}
       </div>
       <div
         className={`m-month-scroll ${split ? "is-split" : ""}`}
@@ -1261,6 +1527,7 @@ function PhoneMonth({
           return (
             <Fragment key={ws}>
               <div className={`m-week ${focusWeek === ws ? "is-focus" : ""}`} data-week={ws} style={{ height: open ? splitRowH : rowH }}>
+                {weekNums && weekNumSide === "left" && <WeekNumber monday={ws} dots={dots.get(ws)} />}
                 <PhoneWeekRow
                   start={ws}
                   tasks={tasks}
@@ -1269,7 +1536,9 @@ function PhoneMonth({
                   capacity={open ? splitCapacity : capacity}
                   range={sweep ?? (focusWeek === ws ? focusPair : null)}
                   onExpand={expand}
+                  strips={weekStrips}
                 />
+                {weekNums && weekNumSide === "right" && <WeekNumber monday={ws} dots={dots.get(ws)} />}
               </div>
               {focusWeek === ws && focus && (
                 <section className={`m-day-panel ${open ? "is-open" : ""}`} style={{ height: open ? panelH : 0 }} data-drop-day={focus}>
@@ -1296,20 +1565,6 @@ function PhoneMonth({
         })}
       </div>
     </div>
-  );
-}
-
-/** A later occurrence of a repeating task in the phone's day list: it opens the task, which sits on its current date. */
-function GhostRow({ task }: { task: Task }) {
-  const select = useStore((s) => s.select);
-  const real = useStore((s) => s.tasks.find((t) => t.id === task.ghostOf));
-  if (!real) return null;
-  return (
-    <button type="button" className="ghost-row" onClick={() => select(real.id)}>
-      <Icon name="repeat" size={14} />
-      <span className="ghost-title">{plainText(task.title) || "Untitled"}</span>
-      <span className="ghost-meta">{describeRepeat(real.repeat, real.start_date ?? real.deadline_date)}</span>
-    </button>
   );
 }
 
@@ -1361,6 +1616,8 @@ function useCalPrefs() {
   const setWeekNums = useStore((s) => s.setCalWeekNums);
   const weekStrips = useStore((s) => s.calWeekStrips);
   const setWeekStrips = useStore((s) => s.setCalWeekStrips);
+  const weekNumSide = useStore((s) => s.calWeekNumSide);
+  const setWeekNumSide = useStore((s) => s.setCalWeekNumSide);
   if (split)
     return {
       split,
@@ -1371,8 +1628,9 @@ function useCalPrefs() {
       setWrap: (on: boolean) => setOwn({ wrap: on }),
       setWeekNums: (on: boolean) => setOwn({ weekNums: on }),
       setWeekStrips: (on: boolean) => setOwn({ weekStrips: on }),
+      setWeekNumSide: (side: "left" | "right") => setOwn({ weekNumSide: side }),
     };
-  return { split, mode, days, weeks, monthLike, wrap, weekNums, weekStrips, setMode, setDays, setWeeks, setWrap, setWeekNums, setWeekStrips };
+  return { split, mode, days, weeks, monthLike, wrap, weekNums, weekStrips, weekNumSide, setMode, setDays, setWeeks, setWrap, setWeekNums, setWeekStrips, setWeekNumSide };
 }
 
 function CalendarViewImpl({ split = false }: { split?: boolean }) {
@@ -1456,12 +1714,11 @@ function CalendarBody() {
   const onExpand = (day: string, anchor: Anchor) => setExpanded({ day, anchor });
   // Phones scroll the month views; the week and multi-day views page by swiping.
   const phoneMonth = isMobile && mode !== "week" && mode !== "days";
-  const swipe = useSwipe(step, false);
   const [todaySignal, setTodaySignal] = useState(0);
   const [phoneTitle, setPhoneTitle] = useState(today.slice(0, 7));
 
   return (
-    <div className="calendar" {...(phoneMonth ? {} : swipe)}>
+    <div className="calendar">
       <header className="view-head" data-tauri-drag-region={detached ? true : undefined}>
         <h1 data-tauri-drag-region={detached ? true : undefined}>
           {phoneMonth
@@ -1546,16 +1803,28 @@ function CalendarBody() {
                 <MenuItem active={calWrap} onClick={() => { setCalWrap(!calWrap); close(); }}>
                   <Icon name="lines" size={15} /> Wrap Titles in Week View
                 </MenuItem>
-                {!isMobile && (
-                  <>
-                    <MenuItem active={prefs.weekNums} onClick={() => { prefs.setWeekNums(!prefs.weekNums); close(); }}>
-                      <Icon name="weeknum" size={15} /> Week Numbers
-                    </MenuItem>
-                    <MenuItem active={prefs.weekStrips} onClick={() => { prefs.setWeekStrips(!prefs.weekStrips); close(); }}>
-                      <Icon name="pin" size={15} /> Pinned in Week Lists
-                    </MenuItem>
-                  </>
-                )}
+                <div className={`menu-item multiweek-item ${prefs.weekNums ? "is-active" : ""}`}>
+                  <button type="button" className="menu-label mw-label" onClick={() => { prefs.setWeekNums(!prefs.weekNums); close(); }}>
+                    <Icon name="weeknum" size={15} /> Week Numbers
+                  </button>
+                  {/* The month's lane of week numbers: left or right of the days. */}
+                  <span className="mw-stepper side-switch" role="group" aria-label="Week numbers side">
+                    {(["left", "right"] as const).map((side) => (
+                      <button
+                        key={side}
+                        type="button"
+                        className={prefs.weekNums && prefs.weekNumSide === side ? "is-on" : ""}
+                        title={side === "left" ? "Week numbers on the left" : "Week numbers on the right"}
+                        onClick={() => { prefs.setWeekNumSide(side); prefs.setWeekNums(true); }}
+                      >
+                        {side === "left" ? "L" : "R"}
+                      </button>
+                    ))}
+                  </span>
+                </div>
+                <MenuItem active={prefs.weekStrips} onClick={() => { prefs.setWeekStrips(!prefs.weekStrips); close(); }}>
+                  <Icon name="pin" size={15} /> Pinned in Week Lists
+                </MenuItem>
               </div>
             )}
           </Popover>

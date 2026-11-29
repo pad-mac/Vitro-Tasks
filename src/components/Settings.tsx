@@ -586,7 +586,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
             <GlobalShortcutRow label="Bring to front (global)" value={showShortcut} error={showShortcutError} onSet={(c) => void setShowShortcut(c)} />
           </div>
           <p className="form-hint">
-            Global shortcuts work from any program. Click one and press the keys (with Ctrl, Alt, Shift or the Windows key); Backspace removes it, Escape cancels.
+            Global shortcuts work from any program; pressed while the app is in front, Bring to front minimises it. Click one and press the keys (with Ctrl, Alt, Shift or the Windows key); Backspace removes it, Escape cancels.
             Windows keeps many Windows-key combinations for itself (Win+E, Win+D, Win+L …): those cannot be taken.
           </p>
           {!isTauri() && <p className="form-hint">The global shortcut only exists in the desktop app.</p>}

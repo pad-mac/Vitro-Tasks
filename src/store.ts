@@ -10,6 +10,7 @@ import {
   takeHandoff,
   findUpdate,
   haptic,
+  isMobile,
   onRemoteChange,
   setQuickAddShortcut,
   setShowAppShortcut,
@@ -87,7 +88,11 @@ export interface CalPrefs {
   weekNums: boolean;
   /** Desktop: each week's list as outlined strips in its all-day area. */
   weekStrips: boolean;
+  /** The month's week number lane: left or right of the days. */
+  weekNumSide: "left" | "right";
 }
+
+const clampAllDay = (n: number) => Math.max(1, Math.min(12, Math.round(n)));
 
 function readSplitCal(raw: string | null): { splitCal: CalPrefs } | Record<string, never> {
   try {
@@ -103,6 +108,7 @@ function readSplitCal(raw: string | null): { splitCal: CalPrefs } | Record<strin
         wrap: x.wrap === true,
         weekNums: x.weekNums === true,
         weekStrips: x.weekStrips === true,
+        weekNumSide: x.weekNumSide === "left" ? "left" : "right",
       },
     };
   } catch {
@@ -119,7 +125,7 @@ function readSplits(raw: string | null): { splits: Splits; splitView: TaskViewRe
     if (!x) return {};
     const ratio = typeof x.ratio === "number" && x.ratio >= 0.2 && x.ratio <= 0.8 ? x.ratio : 0.5;
     const side = (v: unknown) => (v === "tasks" || v === "calendar" ? v : null);
-    const view = x.view && (x.view.kind === "smart" || x.view.kind === "list" || x.view.kind === "week") && typeof x.view.id === "string" ? (x.view as TaskViewRef) : ({ kind: "smart", id: "today" } as TaskViewRef);
+    const view = x.view && (x.view.kind === "smart" || x.view.kind === "list" || x.view.kind === "week" || x.view.kind === "day") && typeof x.view.id === "string" ? (x.view as TaskViewRef) : ({ kind: "smart", id: "today" } as TaskViewRef);
     // Each layer has its own width (0.17.0 kept one for both).
     const own = (x as { ratios?: Record<string, unknown> }).ratios ?? {};
     const r = (v: unknown) => (typeof v === "number" && v >= 0.2 && v <= 0.8 ? v : ratio);
@@ -191,7 +197,8 @@ function applyTextSize(n: number) {
 
 /** Key under which a view's own settings are stored. */
 export function viewKey(view: ViewRef): string {
-  return view.kind === "calendar" ? "calendar" : `${view.kind}:${view.id}`;
+  // Day overviews share one (there would be one per date otherwise).
+  return view.kind === "calendar" ? "calendar" : view.kind === "day" ? "day" : `${view.kind}:${view.id}`;
 }
 
 /** Popup or side pane for a view: chosen per view, defaulting to the pane in list mode. */
@@ -266,6 +273,11 @@ interface State {
   calWeekStrips: boolean;
   setCalWeekNums(on: boolean): void;
   setCalWeekStrips(on: boolean): void;
+  calWeekNumSide: "left" | "right";
+  setCalWeekNumSide(side: "left" | "right"): void;
+  /** Week view: rows the all-day area is high (more entries go into a "+N"); kept per device. */
+  calAllDayRows: number;
+  setCalAllDayRows(n: number): void;
   /** The split's calendar has settings of its own (mode, weeks, days, wrap). */
   splitCal: CalPrefs;
   setSplitCal(patch: Partial<CalPrefs>): void;
@@ -652,9 +664,11 @@ export const useStore = create<State>((set, get) => {
     calDays: 3,
     splits: { tasks: null, calendar: null },
     splitRatio: { tasks: 0.5, calendar: 0.5 },
-    splitCal: { mode: "month", weeks: 4, days: 3, monthLike: "month", wrap: false, weekNums: false, weekStrips: false },
+    splitCal: { mode: "month", weeks: 4, days: 3, monthLike: "month", wrap: false, weekNums: false, weekStrips: false, weekNumSide: "right" },
     calWeekNums: false,
     calWeekStrips: false,
+    calWeekNumSide: "right",
+    calAllDayRows: isMobile ? 2 : 4,
     paneOnce: false,
     bubble: false,
     bubbleView: { kind: "smart", id: "thisweek" },
@@ -698,7 +712,13 @@ export const useStore = create<State>((set, get) => {
         const calDays = Math.max(1, Math.min(6, Number(await getMeta(db, "cal_days")) || 3));
         const calMonthLike = (await getMeta(db, "cal_month_like")) === "multiweek" ? "multiweek" : "month";
         const calWrap = (await getMeta(db, "cal_wrap")) === "1";
-        set({ calWeekNums: (await getMeta(db, "cal_weeknums")) === "1", calWeekStrips: (await getMeta(db, "cal_weekstrips")) === "1" });
+        set({
+          calWeekNums: (await getMeta(db, "cal_weeknums")) === "1",
+          calWeekStrips: (await getMeta(db, "cal_weekstrips")) === "1",
+          calWeekNumSide: (await getMeta(db, "cal_weeknum_side")) === "left" ? "left" : "right",
+          // The phone's screen is shorter: two rows to begin with.
+          calAllDayRows: clampAllDay(Number(await getMeta(db, "cal_allday")) || (isMobile ? 2 : 4)),
+        });
         const textSize = clampTextSize(Number(await getMeta(db, "text_size")));
         applyTextSize(textSize);
         set({ calWeeks, calDays, calMonthLike, calWrap, textSize, ...readSplits(await getMeta(db, "splits")), ...readSplitCal(await getMeta(db, "split_cal")) });
@@ -897,6 +917,16 @@ export const useStore = create<State>((set, get) => {
     setCalWeekStrips(on) {
       set({ calWeekStrips: on });
       void setMeta(db, "cal_weekstrips", on ? "1" : "0");
+    },
+    setCalWeekNumSide(side) {
+      set({ calWeekNumSide: side });
+      void setMeta(db, "cal_weeknum_side", side);
+    },
+    setCalAllDayRows(n) {
+      const rows = clampAllDay(n);
+      if (rows === get().calAllDayRows) return;
+      set({ calAllDayRows: rows });
+      void setMeta(db, "cal_allday", String(rows));
     },
     setCalWrap(calWrap) {
       set({ calWrap });
@@ -1404,8 +1434,8 @@ export const useStore = create<State>((set, get) => {
 
     async setPrefs(view, patch) {
       if (view.kind === "list") return get().updateList(view.id, patch);
-      if (view.kind !== "smart" && view.kind !== "week") return;
-      const key = `view:${view.kind === "week" ? "week" : view.id}`;
+      if (view.kind !== "smart" && view.kind !== "week" && view.kind !== "day") return;
+      const key = `view:${view.kind === "week" || view.kind === "day" ? view.kind : view.id}`;
       const value = JSON.stringify({ ...get().prefs(view), ...patch });
       set({ settings: { ...get().settings, [key]: value } });
       await save("settings", { id: key, value, updated_at: 0, deleted: 0 } as Setting);

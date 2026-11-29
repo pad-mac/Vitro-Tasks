@@ -140,7 +140,10 @@ function Column({ group, view, sort, sectioned }: { group: Group; view: ViewRef;
             onCancel={() => setRenaming(false)}
           />
         ) : (
-          <span className="group-label">{group.label || "Tasks"}</span>
+          <span className="group-label">
+            {group.color && <i className="dot" style={{ background: group.color }} />}
+            {group.label || "Tasks"}
+          </span>
         )}
         <span className="count">{group.tasks.length}</span>
         <span className="push" />

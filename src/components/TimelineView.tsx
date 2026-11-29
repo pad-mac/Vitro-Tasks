@@ -247,7 +247,10 @@ export function TimelineView({ view, groups, sectioned }: { view: ViewRef; group
                     >
                       <Icon name="chevron" size={12} />
                     </button>
-                    <span className="group-label">{g.label || "Tasks"}</span>
+                    <span className="group-label">
+                      {g.color && <i className="dot" style={{ background: g.color }} />}
+                      {g.label || "Tasks"}
+                    </span>
                     <span className="count">{items.length}</span>
                   </div>
                   <div className="tl-track" style={{ width }}>
