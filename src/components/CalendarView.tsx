@@ -367,7 +367,7 @@ function WeekStrip({ task, more, monday, c0, c1, lane, top, n }: { task: Task | 
   if (!task)
     return (
       <button type="button" className="cal-weekstrip is-more" style={style} onClick={() => openWeekList(monday)}>
-        +{more} this week
+        +{more} pinned
       </button>
     );
   return (
@@ -469,12 +469,12 @@ function WeekRow({
 }) {
   const days = useMemo(() => Array.from({ length: n }, (_, i) => addDays(start, i)), [start, n]);
   const end = days[n - 1];
-  // The week lists' tasks of the weeks this row shows, one strip each (stacked per week).
+  // The pinned tasks of the week lists of the weeks this row shows, one strip each (stacked per week).
   const weekStrips = useMemo(() => {
     if (!strips) return { items: [] as { task: Task | null; more?: number; monday: string; c0: number; c1: number; lane: number }[], lanes: 0 };
     const byWeek = new Map<string, Task[]>();
     for (const t of tasks) {
-      const w = !t.start_date && !t.parent_id ? horizonWeek(t.horizon) : null;
+      const w = t.pinned && !t.start_date && !t.parent_id ? horizonWeek(t.horizon) : null;
       if (!w || addDays(w, 6) < start || w > end) continue;
       (byWeek.get(w) ?? byWeek.set(w, []).get(w)!).push(t);
     }
@@ -482,6 +482,7 @@ function WeekRow({
     let lanes = 0;
     for (const [w, list] of byWeek) {
       list.sort((a, b) => a.status - b.status || b.priority - a.priority || a.position - b.position);
+      // ("+N" counts the week's other pinned ones that do not fit.)
       const c0 = Math.max(0, diffDays(start, w));
       const c1 = Math.min(n - 1, diffDays(start, addDays(w, 6)));
       const cap = month ? MONTH_STRIPS : Infinity;
@@ -1551,7 +1552,7 @@ function CalendarBody() {
                       <Icon name="weeknum" size={15} /> Week Numbers
                     </MenuItem>
                     <MenuItem active={prefs.weekStrips} onClick={() => { prefs.setWeekStrips(!prefs.weekStrips); close(); }}>
-                      <Icon name="horizon" size={15} /> Week Lists as Strips
+                      <Icon name="pin" size={15} /> Pinned in Week Lists
                     </MenuItem>
                   </>
                 )}

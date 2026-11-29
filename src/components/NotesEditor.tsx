@@ -172,7 +172,8 @@ export function NotesEditor({ draft, placeholder, className = "" }: { draft: Not
 
   const changed = (kind: "typing" | "format" = "typing") => {
     const el = ref.current;
-    if (!el) return;
+    // Only ever the task whose text the editor shows.
+    if (!el || shownFor.current !== id) return;
     const md = htmlToNotes(el);
     setEmpty(!md && !el.querySelector("li, h1, h2, h3, blockquote, .loc-pill"));
     if (md === shown.current) return;

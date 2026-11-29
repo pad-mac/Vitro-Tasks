@@ -12,32 +12,56 @@ import { useStore } from "../store";
 import { Check, DateField, DeadlineField, FadeText, Flag, FloatingPanel, Icon, MenuItem, Popover, Rich, usePresence } from "./ui";
 import { hasLink } from "../lib/rich";
 
-/** Text field that edits locally and saves shortly after typing stops, or on blur. */
-function useDraft(value: string, taskId: string, save: (v: string) => void) {
-  const [draft, setDraft] = useState(value);
+/**
+ * Text field that edits locally and saves shortly after typing stops, or on blur.
+ * A draft belongs to the task it was started for: it saves through `save(thatTaskId, text)`
+ * and is never shown or saved for another task (switching tasks saves it to its own first).
+ */
+function useDraft(value: string, taskId: string, save: (id: string, v: string) => void) {
+  // `base`: the task's text when the draft last matched it (a draft equal to it has nothing to save).
+  const [draft, setDraft] = useState({ id: taskId, text: value, base: value });
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const latest = useRef({ draft, value, save });
-  latest.current = { draft, value, save };
+  const latest = useRef(draft);
+  latest.current = draft;
+  const saveRef = useRef(save);
+  saveRef.current = save;
   const flush = () => {
     clearTimeout(timer.current);
-    const { draft: d, value: v, save: s } = latest.current;
-    if (d !== v) s(d);
+    const d = latest.current;
+    if (d.text === d.base) return;
+    saveRef.current(d.id, d.text);
+    latest.current = { ...d, base: d.text };
+    setDraft((x) => (x.id === d.id ? { ...x, base: d.text } : x));
   };
-  // Switching tasks: save what was typed, then load the new text.
+  // Another task: what was typed goes to the task it was typed for, then the new text loads.
   useEffect(() => {
-    setDraft(value);
-    return flush;
+    if (latest.current.id === taskId) return;
+    flush();
+    const next = { id: taskId, text: value, base: value };
+    latest.current = next;
+    setDraft(next);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [taskId]);
+  // Leaving: what was typed is kept.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => () => flush(), []);
   // Pick up changes made elsewhere (sync, quick add) while not typing.
   useEffect(() => {
-    if (document.activeElement?.getAttribute("data-draft") !== taskId) setDraft(value);
+    if (latest.current.id !== taskId || document.activeElement?.getAttribute("data-draft") === taskId) return;
+    const next = { id: taskId, text: value, base: value };
+    latest.current = next;
+    setDraft(next);
   }, [value, taskId]);
+  const mine = draft.id === taskId;
   return {
-    value: draft,
+    // Never another task's text, not even for the one render before the switch above.
+    value: mine ? draft.text : value,
     "data-draft": taskId,
     onChange: (e: { target: { value: string } }) => {
-      setDraft(e.target.value);
+      const cur = latest.current.id === taskId ? latest.current : { id: taskId, text: value, base: value };
+      const next = { ...cur, text: e.target.value };
+      latest.current = next;
+      setDraft(next);
       clearTimeout(timer.current);
       timer.current = setTimeout(flush, 500);
     },
@@ -172,6 +196,16 @@ function PriorityPicker({ priority, onPick }: { priority: number; onPick: (p: nu
  * under the date, so long dates get the whole first row.
  */
 export function TaskDetail({ task, variant, full = false }: { task: Task; variant: "pane" | "popup" | "sheet"; full?: boolean }) {
+  // The frame lasts (no replayed slide-in); everything inside is the task's own and starts afresh
+  // for another task, so nothing typed, picked or open for one can reach the next.
+  return (
+    <aside className={`detail detail-${variant === "sheet" ? "pane detail-sheet" : variant}`}>
+      <TaskEditor key={task.id} task={task} variant={variant} full={full} />
+    </aside>
+  );
+}
+
+function TaskEditor({ task, variant, full }: { task: Task; variant: "pane" | "popup" | "sheet"; full: boolean }) {
   const anchor = useStore((s) => s.anchor);
   const sections = useStore((s) => s.sections);
   const tasks = useStore((s) => s.tasks);
@@ -187,8 +221,9 @@ export function TaskDetail({ task, variant, full = false }: { task: Task; varian
   const setShowDetails = useStore((s) => s.setShowDetails);
   const today = todayKey();
 
-  const title = useDraft(task.title, task.id, (v) => void update(task.id, { title: v }));
-  const notes = useDraft(task.notes, task.id, (v) => void update(task.id, { notes: v }));
+  // Each saves to the task its draft was made for (the id comes with the draft, not from this render).
+  const title = useDraft(task.title, task.id, (id, v) => void update(id, { title: v }));
+  const notes = useDraft(task.notes, task.id, (id, v) => void update(id, { notes: v }));
   const bodyRef = useRef<HTMLDivElement>(null);
   useEditorScroll(bodyRef);
 
@@ -297,7 +332,7 @@ export function TaskDetail({ task, variant, full = false }: { task: Task; varian
   );
 
   return (
-    <aside className={`detail detail-${variant === "sheet" ? "pane detail-sheet" : variant}`}>
+    <>
       <header className="detail-head">
         {variant === "pane" && back}
         <Check done={!open} wontDo={task.status === 2} priority={task.priority} onToggle={() => void toggle(task.id)} />
@@ -349,7 +384,7 @@ export function TaskDetail({ task, variant, full = false }: { task: Task; varian
           {more}
         </footer>
       )}
-    </aside>
+    </>
   );
 }
 
