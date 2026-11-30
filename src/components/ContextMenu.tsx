@@ -29,10 +29,11 @@ function SubHead({ title, onBack, children }: { title: string; onBack: () => voi
   );
 }
 
-function TaskMenu({ id, at, page: initial, close }: { id: string; at: { x: number; y: number }; page?: "date" | "deadline" | "move"; close: () => void }) {
+function TaskMenu({ id, at, page: initial, close }: { id: string; at: { x: number; y: number; day?: string }; page?: "date" | "deadline" | "move"; close: () => void }) {
   const task = useStore((s) => s.tasks.find((t) => t.id === id));
   const update = useStore((s) => s.updateTask);
-  const del = useStore((s) => s.deleteTask);
+  // A repeating task asks whether only this occurrence goes (a later one in the calendar: that date).
+  const del = useStore((s) => s.requestDelete);
   const duplicate = useStore((s) => s.duplicateTask);
   const wontDo = useStore((s) => s.setWontDo);
   const toggle = useStore((s) => s.toggleTask);
@@ -235,7 +236,7 @@ function TaskMenu({ id, at, page: initial, close }: { id: string; at: { x: numbe
       <MenuItem onClick={run(() => duplicate(id))}>
         <Icon name="copy" size={15} /> Duplicate
       </MenuItem>
-      <MenuItem danger onClick={run(() => del(id))}>
+      <MenuItem danger onClick={run(() => del(id, at.day ?? null))}>
         <Icon name="trash" size={15} /> Delete
       </MenuItem>
     </div>

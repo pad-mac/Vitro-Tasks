@@ -310,12 +310,13 @@ export function AddBar({ base, placeholder = "Add task" }: { base: Partial<Task>
 }
 
 /** Right-click handler that opens the task menu at the pointer. */
-export function useTaskMenu(taskId: string) {
+/** `day`: a later occurrence of a repeating task (its date), for what the menu does to that one alone. */
+export function useTaskMenu(taskId: string, day?: string | null) {
   const openMenu = useStore((s) => s.openMenu);
   return (e: MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    openMenu({ kind: "task", id: taskId, x: e.clientX, y: e.clientY });
+    openMenu({ kind: "task", id: taskId, x: e.clientX, y: e.clientY, ...(day ? { day } : {}) });
   };
 }
 

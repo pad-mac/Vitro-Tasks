@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEven
 import { CalendarView, EditModeToggle } from "./components/CalendarView";
 import { ContextMenu } from "./components/ContextMenu";
 import { HoldMenu } from "./components/HoldMenu";
+import { DeleteAsk } from "./components/DeleteAsk";
 import { KanbanView } from "./components/KanbanView";
 import { ListView } from "./components/ListView";
 import { ListBubble, MobileAdd, MobileBar, MobileTaskSheet, useEdgeSwipe, useTouchGestures } from "./components/Mobile";
@@ -16,11 +17,11 @@ import { TimelineView } from "./components/TimelineView";
 import { EmptyTrashButton, TrashView } from "./components/TrashView";
 import { Icon, MenuItem, Popover, usePresence } from "./components/ui";
 import { isMobile, isTauri, onOpenTask, windowAction, windowLabel } from "./lib/platform";
-import { comboFromEvent, hasModifier, isTyping, shortcutRecording, showGlobalCombo, type ActionId } from "./lib/shortcuts";
+import { TASK_ACTIONS, comboFromEvent, hasModifier, isTyping, shortcutRecording, showGlobalCombo, type ActionId } from "./lib/shortcuts";
 import { orderKey, parseRanks } from "./lib/order";
 import { SMART_VIEWS, groupTasks, hiddenLists, orderedLists, tasksForView, viewTitle, type Group, type ViewRef } from "./lib/views";
 import type { GroupBy, SortBy, Task, ViewMode } from "./shared/schema";
-import { computePrefs, useStore, viewKey, type TaskViewRef } from "./store";
+import { anchorOf, computePrefs, useStore, viewKey, type TaskViewRef } from "./store";
 
 /** Windows narrower than this get the drawer sidebar and a full-width side pane. */
 const NARROW = 720;
@@ -184,7 +185,9 @@ const TaskViews = memo(function TaskViews({ view, split = false }: { view: TaskV
   const mode: ViewMode = completedView || dayView ? "list" : prefs.view_mode;
   const groups = useMemo(() => {
     const data = { lists, sections, tasks, hidden: hiddenLists(settings), lingering };
-    const visible = tasksForView(view, data, showCompleted);
+    // Next 7 Days by date goes on past its seven days (This Month, Next Month, Later).
+    const wide = view.kind === "smart" && view.id === "next7" && prefs.group_by === "date";
+    const visible = tasksForView(view, data, showCompleted, undefined, wide);
     if (completedView) return groupTasks(visible, { group_by: "none", sort_by: "created" }, view, data);
     return groupTasks(visible, prefs, view, data, undefined, parseRanks(settings[orderKey(viewKey(view), prefs.sort_by)]));
   }, [view, lists, sections, tasks, settings, showCompleted, prefs, completedView, lingering]);
@@ -229,7 +232,7 @@ const TaskViews = memo(function TaskViews({ view, split = false }: { view: TaskV
       <>
         <SelectHead title={title} groups={groups} />
         {mode === "list" && <ListView view={view} groups={groups} sectioned={sectioned} sort={prefs.sort_by} />}
-        {mode === "kanban" && <KanbanView view={view} groups={groups} sectioned={sectioned} sort={prefs.sort_by} />}
+        {mode === "kanban" && <KanbanView view={view} groups={groups} sectioned={sectioned} sort={prefs.sort_by} groupBy={effectiveGroup} />}
         <SelectBar view={view} />
       </>
     );
@@ -338,7 +341,7 @@ const TaskViews = memo(function TaskViews({ view, split = false }: { view: TaskV
         )}
       </header>
       {mode === "list" && <ListView view={view} groups={groups} sectioned={sectioned} sort={completedView ? "created" : prefs.sort_by} />}
-      {mode === "kanban" && <KanbanView view={view} groups={groups} sectioned={sectioned} sort={prefs.sort_by} />}
+      {mode === "kanban" && <KanbanView view={view} groups={groups} sectioned={sectioned} sort={prefs.sort_by} groupBy={effectiveGroup} side={!split} />}
       {mode === "timeline" && <TimelineView view={view} groups={groups} sectioned={sectioned} />}
     </>
   );
@@ -523,6 +526,27 @@ function runAction(id: ActionId, narrow: boolean): boolean {
     case "toggleEditMode":
       void s.setEditMode(s.view, s.editMode(s.view) === "popup" ? "pane" : "popup");
       return true;
+    case "deleteTask":
+      if (!s.selectedId) return false;
+      s.requestDelete(s.selectedId);
+      return true;
+    case "duplicateTask":
+      if (!s.selectedId) return false;
+      void s.duplicateTask(s.selectedId);
+      return true;
+    case "nextTask":
+    case "prevTask": {
+      // The tasks of the main pane as shown (a calendar's entries are not in a row to step through).
+      if (inCalendar) return false;
+      const rows = [...document.querySelectorAll<HTMLElement>(".main:not(.split-pane) :is(.task-row, .card)[data-id]")].filter((el) => el.offsetParent !== null);
+      if (!rows.length) return false;
+      const at = rows.findIndex((el) => el.dataset.id === s.selectedId);
+      const next = at === -1 ? (id === "nextTask" ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, at + (id === "nextTask" ? 1 : -1)));
+      const el = rows[next];
+      el.scrollIntoView({ block: "nearest" });
+      s.select(el.dataset.id!, s.editMode(s.view) === "popup" ? anchorOf(el) : null);
+      return true;
+    }
   }
 }
 
@@ -579,6 +603,26 @@ function SidebarPeek() {
     };
     later(tryClose, 220);
   };
+  // The pointer can also leave the window across its left edge (a window that is not at the
+  // screen's edge, or the frame's resize border, which the page never sees): that opens it too.
+  // Back in the window anywhere but over it, it goes again.
+  const openRef = useRef(open);
+  openRef.current = open;
+  useEffect(() => {
+    const out = (e: MouseEvent) => {
+      if (!e.relatedTarget && e.clientX <= 16 && e.clientY > 30) later(() => setOpen(true), 40);
+    };
+    const over = (e: MouseEvent) => {
+      if (openRef.current && !(e.target as HTMLElement).closest?.(".sidebar-peek, .sidebar-edge")) leave();
+    };
+    document.addEventListener("mouseout", out);
+    document.addEventListener("mouseover", over);
+    return () => {
+      document.removeEventListener("mouseout", out);
+      document.removeEventListener("mouseover", over);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   return (
     <>
       <div className="sidebar-edge" onMouseEnter={() => later(() => setOpen(true), 60)} onMouseLeave={() => !open && clearTimeout(timer.current)} />
@@ -632,6 +676,9 @@ export function App() {
     setAddOpen(true);
     addInput.current?.focus();
   }, []);
+  useEffect(() => {
+    useStore.setState({ addPending: addOpen ? addPreset : null });
+  }, [addOpen, addPreset]);
   useTouchGestures();
   useEdgeSwipe();
   // The phone's bar steps aside for sheets, menus and the keyboard.
@@ -700,16 +747,18 @@ export function App() {
         else if (!st.anchor || st.editMode(st.view) === "pane") select(null);
         return;
       }
-      if (settingsOpen || document.querySelector(".floating:not(.is-closing), .pop-panel:not(.is-closing)")) {
-        // Menus and popups keep the keyboard, apart from shortcuts with a modifier.
-        if (!(e.ctrlKey || e.altKey || e.metaKey)) return;
-      }
       const combo = comboFromEvent(e);
       if (!combo) return;
+      const { shortcuts, askDelete } = useStore.getState();
+      if (askDelete) return;
+      const action = (Object.keys(shortcuts) as ActionId[]).find((k) => shortcuts[k] === combo);
+      // Menus and popups keep the keyboard, apart from shortcuts with a modifier, and the
+      // selected task's own actions while its popup is all that is open.
+      const blocking = settingsOpen || document.querySelector(".floating:not(.is-closing):not(.task-popup), .pop-panel:not(.is-closing)");
+      const popup = !!document.querySelector(".floating.task-popup:not(.is-closing)");
+      if ((blocking || popup) && !(e.ctrlKey || e.altKey || e.metaKey) && !(!blocking && action && TASK_ACTIONS.includes(action))) return;
       // Single keys only act while nothing is being typed.
       if (typing && !hasModifier(combo)) return;
-      const { shortcuts } = useStore.getState();
-      const action = (Object.keys(shortcuts) as ActionId[]).find((k) => shortcuts[k] === combo);
       if (action && runAction(action, narrow)) e.preventDefault();
     };
     window.addEventListener("contextmenu", onContext);
@@ -796,6 +845,7 @@ export function App() {
       <TaskPopup task={popup} />
       <Composer />
       <ContextMenu />
+      <DeleteAsk />
       {settingsOpen && <Settings onClose={() => setSettingsOpen(false)} />}
       {isMobile && (
         <>

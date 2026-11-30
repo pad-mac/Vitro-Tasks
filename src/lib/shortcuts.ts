@@ -9,7 +9,14 @@ export type ActionId =
   | "calMonth"
   | "calToday"
   | "toggleSidebar"
-  | "toggleEditMode";
+  | "toggleEditMode"
+  | "deleteTask"
+  | "nextTask"
+  | "prevTask"
+  | "duplicateTask";
+
+/** Actions on the selected task: they also work while its popup is open. */
+export const TASK_ACTIONS: ActionId[] = ["deleteTask", "nextTask", "prevTask", "duplicateTask"];
 
 export const ACTIONS: { id: ActionId; label: string; def: string }[] = [
   { id: "switchLayer", label: "Switch between Tasks and Calendar", def: "Ctrl+Tab" },
@@ -21,6 +28,10 @@ export const ACTIONS: { id: ActionId; label: string; def: string }[] = [
   { id: "calToday", label: "Calendar: jump to today", def: "T" },
   { id: "toggleSidebar", label: "Show or hide the list sidebar", def: "S" },
   { id: "toggleEditMode", label: "Switch popup / side pane editing", def: "E" },
+  { id: "deleteTask", label: "Delete the selected task", def: "Delete" },
+  { id: "nextTask", label: "Select the next task", def: "ArrowDown" },
+  { id: "prevTask", label: "Select the previous task", def: "ArrowUp" },
+  { id: "duplicateTask", label: "Duplicate the selected task", def: "Ctrl+D" },
 ];
 
 export type Shortcuts = Record<ActionId, string>;

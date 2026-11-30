@@ -282,7 +282,7 @@ function Chip({ entry, timed, children }: { entry: DayEntry; timed?: boolean; ch
   const real = ghost ?? task.id;
   const isSelected = useStore((s) => !ghost && s.selectedId === task.id);
   const select = useStore((s) => s.select);
-  const onMenu = useTaskMenu(real);
+  const onMenu = useTaskMenu(real, ghost ? (task.start_date ?? task.deadline_date) : null);
   const color = lists.find((l) => l.id === task.list_id)?.color ?? "var(--faint)";
   const time = timeOf(entry);
   return (
@@ -325,7 +325,7 @@ function SpanBar({ task, c0, c1, lane, top, from, to, n }: { task: Task; c0: num
   const real = ghost ?? task.id;
   const isSelected = useStore((s) => !ghost && s.selectedId === task.id);
   const select = useStore((s) => s.select);
-  const onMenu = useTaskMenu(real);
+  const onMenu = useTaskMenu(real, ghost ? task.start_date : null);
   const color = lists.find((l) => l.id === task.list_id)?.color ?? "var(--faint)";
   const left = task.start_date! < from;
   const right = task.end_date! > to;
@@ -550,7 +550,6 @@ function WeekRow({
   onExpand,
   n = 7,
   strips = false,
-  offEdges = false,
 }: {
   start: string;
   tasks: Task[];
@@ -563,14 +562,12 @@ function WeekRow({
   n?: number;
   /** Each week's pinned list tasks as strips at the top of its all-day area. */
   strips?: boolean;
-  /** The first and last columns are off screen (the week view's glide): their weeks' strips take no room. */
-  offEdges?: boolean;
 }) {
   const days = useMemo(() => Array.from({ length: n }, (_, i) => addDays(start, i)), [start, n]);
   const end = days[n - 1];
   // The pinned tasks of the week lists of the weeks this row shows, one strip each (stacked per week).
   const weekStrips = useMemo(() => {
-    if (!strips) return { items: [] as { task: Task | null; more?: number; monday: string; c0: number; c1: number; lane: number }[], lanes: 0 };
+    if (!strips) return { items: [] as { task: Task | null; more?: number; monday: string; c0: number; c1: number; lane: number }[], lanesAt: [] as number[] };
     const byWeek = new Map<string, Task[]>();
     for (const t of tasks) {
       const w = t.pinned && !t.start_date && !t.parent_id ? horizonWeek(t.horizon) : null;
@@ -578,7 +575,8 @@ function WeekRow({
       (byWeek.get(w) ?? byWeek.set(w, []).get(w)!).push(t);
     }
     const items: { task: Task | null; more?: number; monday: string; c0: number; c1: number; lane: number }[] = [];
-    let lanes = 0;
+    // Strip lanes per day: only the days of a week with strips make room for them.
+    const lanesAt = Array.from({ length: n }, () => 0);
     for (const [w, list] of byWeek) {
       list.sort((a, b) => a.status - b.status || b.priority - a.priority || a.position - b.position);
       // ("+N" counts the week's other pinned ones that do not fit.)
@@ -588,13 +586,13 @@ function WeekRow({
       const shown = list.length > cap ? list.slice(0, cap - 1) : list;
       shown.forEach((task, lane) => items.push({ task, monday: w, c0, c1, lane }));
       if (shown.length < list.length) items.push({ task: null, more: list.length - shown.length, monday: w, c0, c1, lane: shown.length });
-      if (!offEdges || (c1 >= 1 && c0 <= n - 2)) lanes = Math.max(lanes, Math.min(list.length, cap));
+      for (let c = c0; c <= c1; c++) lanesAt[c] = Math.max(lanesAt[c], Math.min(list.length, cap));
     }
-    return { items, lanes };
-  }, [strips, tasks, start, end, n, month, offEdges]);
-  const stripsH = weekStrips.lanes ? weekStrips.lanes * (STRIP_H + STRIP_GAP) + 2 : 0;
-  // The strips take room from the entries.
-  capacity = Math.max(1, capacity - Math.ceil(stripsH / CHIP_H));
+    return { items, lanesAt };
+  }, [strips, tasks, start, end, n, month]);
+  // The room each day's strips take at its top (none on days of a week without strips).
+  const stripOff = useMemo(() => Array.from({ length: n }, (_, c) => (weekStrips.lanesAt[c] ? weekStrips.lanesAt[c] * (STRIP_H + STRIP_GAP) + 2 : 0)), [weekStrips, n]);
+  const rowsAfter = (offset: number) => Math.max(1, capacity - Math.ceil(offset / CHIP_H));
   // With the later occurrences of repeating tasks in these days.
   const all = useMemo(() => withRepeats(tasks, start, end), [tasks, start, end]);
   const { spans, lanesAt } = useMemo(() => {
@@ -620,20 +618,31 @@ function WeekRow({
   );
   // Rows that do not fit: bars in the last row stay only where nothing on their
   // days overflows; the rest of the overflow is counted in the "+N" row.
-  const { visible, shownLanes, hiddenSpans } = useMemo(() => {
-    const fits = (c: number) => lanesAt[c] + entriesByDay[c].length <= capacity;
-    const visible = spans.filter((s) => s.lane < capacity - 1 || (s.lane === capacity - 1 && Array.from({ length: s.c1 - s.c0 + 1 }, (_, k) => s.c0 + k).every(fits)));
+  // A bar sits under the strips of every day it crosses; a day's own entries start under both.
+  const { visible, shownLanes, hiddenSpans, cellOff } = useMemo(() => {
+    const spanOff = (s: { c0: number; c1: number }) => Math.max(...stripOff.slice(s.c0, s.c1 + 1));
+    const fits = (c: number) => lanesAt[c] + entriesByDay[c].length <= rowsAfter(stripOff[c]);
+    const visible = spans
+      .filter((s) => {
+        const cap = rowsAfter(spanOff(s));
+        return s.lane < cap - 1 || (s.lane === cap - 1 && Array.from({ length: s.c1 - s.c0 + 1 }, (_, k) => s.c0 + k).every(fits));
+      })
+      .map((s) => ({ ...s, off: spanOff(s) }));
     const shownLanes = Array.from({ length: n }, () => 0);
     const hiddenSpans = Array.from({ length: n }, () => 0);
+    const cellOff = stripOff.slice();
     for (const s of spans) {
-      const on = visible.includes(s);
+      const v = visible.find((x) => x.task.id === s.task.id);
       for (let c = s.c0; c <= s.c1; c++) {
-        if (on) shownLanes[c] = Math.max(shownLanes[c], s.lane + 1);
-        else hiddenSpans[c]++;
+        if (v) {
+          shownLanes[c] = Math.max(shownLanes[c], s.lane + 1);
+          cellOff[c] = Math.max(cellOff[c], v.off);
+        } else hiddenSpans[c]++;
       }
     }
-    return { visible, shownLanes, hiddenSpans };
-  }, [spans, lanesAt, entriesByDay, capacity, n]);
+    return { visible, shownLanes, hiddenSpans, cellOff };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [spans, lanesAt, entriesByDay, capacity, n, stripOff]);
   // A dragged range of days: one bar per week row, rounded only at its ends.
   const sel = (i: number) => i >= 0 && i < days.length && !!range && days[i] >= range[0] && days[i] <= range[1];
   return (
@@ -645,12 +654,12 @@ function WeekRow({
           entries={entriesByDay[i]}
           lanes={shownLanes[i]}
           hiddenSpans={hiddenSpans[i]}
-          capacity={capacity}
+          capacity={rowsAfter(cellOff[i])}
           month={month}
           outside={!!titleMonth && d.slice(0, 7) !== titleMonth}
           selected={sel(i) ? `${sel(i - 1) ? "" : "sel-l"} ${sel(i + 1) ? "" : "sel-r"}` : false}
           onExpand={onExpand}
-          offset={stripsH}
+          offset={cellOff[i]}
           first={i === 0}
         />
       ))}
@@ -658,7 +667,7 @@ function WeekRow({
         <WeekStrip key={x.task ? x.task.id : `more:${x.monday}`} {...x} top={month ? 30 : 4} n={n} />
       ))}
       {visible.map((s) => (
-        <SpanBar key={s.task.id} {...s} top={(month ? 30 : 4) + stripsH} from={start} to={end} n={n} />
+        <SpanBar key={s.task.id} task={s.task} c0={s.c0} c1={s.c1} lane={s.lane} top={(month ? 30 : 4) + s.off} from={start} to={end} n={n} />
       ))}
     </div>
   );
@@ -667,9 +676,10 @@ function WeekRow({
 /** The phone's month: a week re-renders only when its own props change (see PhoneMonth). */
 const PhoneWeekRow = memo(WeekRow);
 
-/** Phone: the days a held finger sweeps across (see the touch gestures), for a new task spanning them. */
+/** Phone: the days a held finger sweeps across (see the touch gestures), for a new task spanning them; then, while the add sheet is open, the days it adds to. */
 function usePhoneSweep(): [string, string] | null {
   const [sweep, setSweep] = useState<[string, string] | null>(null);
+  const pending = usePendingDays();
   useEffect(() => {
     if (!isMobile) return;
     const on = (e: Event) => {
@@ -679,7 +689,13 @@ function usePhoneSweep(): [string, string] | null {
     window.addEventListener("vitro:dayrange", on);
     return () => window.removeEventListener("vitro:dayrange", on);
   }, []);
-  return sweep;
+  return sweep ?? pending;
+}
+
+/** Phone: the days the open add sheet adds a task across (as swept), shown until it closes. */
+function usePendingDays(): [string, string] | null {
+  const key = useStore((s) => (s.addPending?.start_date && !s.addPending.start_time && s.addPending.end_date ? `${s.addPending.start_date}|${s.addPending.end_date}` : null));
+  return useMemo(() => (key ? (key.split("|") as [string, string]) : null), [key]);
 }
 
 /** Press on an empty day and drag across days; the range opens the new-task card. */
@@ -869,11 +885,14 @@ function HourColumn({ day, entries }: { day: string; entries: DayEntry[] }) {
     }
   };
 
+  // The new task being added here (the desktop's card, or the phone's add sheet) keeps its time shown.
+  const addPending = useStore((s) => s.addPending);
+  const base = composer?.base ?? addPending;
   const pending =
-    composer && composer.base.start_date === day && composer.base.start_time
+    base && base.start_date === day && base.start_time
       ? {
-          a: minutesOf(composer.base.start_time),
-          b: composer.base.end_time ? minutesOf(composer.base.end_time) : minutesOf(composer.base.start_time) + 60,
+          a: minutesOf(base.start_time),
+          b: base.end_time ? minutesOf(base.end_time) : minutesOf(base.start_time) + 60,
         }
       : null;
   const box = draft ? { a: Math.min(draft.a, draft.b), b: Math.max(draft.a, draft.b) } : (swept ?? pending);
@@ -1035,17 +1054,18 @@ function WeekDayHead({ day, today, deadline }: { day: string; today: string; dea
   const drop = useDropTarget((id, kind) => moveEntry(id, kind, day, null));
   const monday = fromKey(day).getDay() === 1;
   return (
-    <span
+    // The whole head (as far as a deadline's frame) opens the day's tasks, not only its number.
+    <button
+      type="button"
       data-day={day}
       className={`week-day ${day === today ? "is-today" : ""} ${isWeekend(day) ? "is-weekend" : ""} ${monday ? "is-mon" : ""} ${deadline ? "has-deadline" : ""} ${drop.over ? "is-drop" : ""}`}
-      title={deadline ? "A deadline is due this day" : undefined}
+      title={deadline ? "A deadline is due this day. Click to open the day's tasks" : "Open this day's tasks"}
+      onClick={() => openDayList(day)}
       {...drop.props}
     >
       <i>{WEEKDAYS[(fromKey(day).getDay() + 6) % 7]}</i>
-      <button type="button" className="week-day-num" title="Open this day's tasks" onClick={() => openDayList(day)}>
-        {+day.slice(8)}
-      </button>
-    </span>
+      <b className="week-day-num">{+day.slice(8)}</b>
+    </button>
   );
 }
 
@@ -1097,6 +1117,15 @@ function WeekView({ start, n, tasks, onShift, onExpand }: { start: string; n: nu
   const glide = useGlide(colW, onShift, (px) => {
     for (const t of tracks.current) if (t) t.style.transform = `translateX(${-colW - px}px)`;
   });
+  // Phone: a task dragged to a side of the view moves the days on, a day at a time.
+  const edge = useRef({ glide, colW });
+  edge.current = { glide, colW };
+  useEffect(() => {
+    if (!isMobile) return;
+    const on = (e: Event) => edge.current.glide((e as CustomEvent<number>).detail * edge.current.colW);
+    window.addEventListener("vitro:weekedge", on);
+    return () => window.removeEventListener("vitro:weekedge", on);
+  }, []);
   // From 07:00 (its label in view), or around now when now would be below what that shows. The phone starts at 08:00.
   useEffect(() => {
     const el = scroller.current;
@@ -1188,7 +1217,7 @@ function WeekView({ start, n, tasks, onShift, onExpand }: { start: string; n: nu
         <span className="week-gutter">all day</span>
         <div className="week-allday-row week-pane" style={{ width: paneW || undefined }} {...handlers}>
           <div {...track(1, { display: "block", height: "100%" })}>
-            <WeekRow start={days[0]} tasks={tasks} month={false} capacity={rows} range={sweep ?? range} onExpand={onExpand} n={n + 2} strips={weekStrips} offEdges />
+            <WeekRow start={days[0]} tasks={tasks} month={false} capacity={rows} range={sweep ?? range} onExpand={onExpand} n={n + 2} strips={weekStrips} />
           </div>
         </div>
         <span className="week-allday-grip" title="Drag to make the all-day area higher or lower" onPointerDown={onGrip} />
@@ -1305,6 +1334,7 @@ function PhoneMonth({
   useEffect(() => () => useStore.setState({ calOpenDay: null }), []);
   // Days being swept over (hold a day and move): they become a new task's span.
   const [sweep, setSweep] = useState<[string, string] | null>(null);
+  const pendingDays = usePendingDays();
   // The week in view when weeks are added or dropped, and how far into it the view starts.
   const keep = useRef<{ week: string; delta: number } | null>(null);
   const placed = useRef(false);
@@ -1534,7 +1564,7 @@ function PhoneMonth({
                   month
                   titleMonth={month}
                   capacity={open ? splitCapacity : capacity}
-                  range={sweep ?? (focusWeek === ws ? focusPair : null)}
+                  range={sweep ?? pendingDays ?? (focusWeek === ws ? focusPair : null)}
                   onExpand={expand}
                   strips={weekStrips}
                 />

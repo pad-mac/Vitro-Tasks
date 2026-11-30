@@ -206,7 +206,7 @@ function TaskEditor({ task, variant, full }: { task: Task; variant: "pane" | "po
   const tasks = useStore((s) => s.tasks);
   const update = useStore((s) => s.updateTask);
   const toggle = useStore((s) => s.toggleTask);
-  const del = useStore((s) => s.deleteTask);
+  const del = useStore((s) => s.requestDelete);
   const duplicate = useStore((s) => s.duplicateTask);
   const wontDo = useStore((s) => s.setWontDo);
   const select = useStore((s) => s.select);
@@ -318,7 +318,7 @@ function TaskEditor({ task, variant, full }: { task: Task; variant: "pane" | "po
               <Icon name="ban" size={15} /> Won't Do
             </MenuItem>
           )}
-          <MenuItem danger onClick={() => { void del(task.id); close(); }}>
+          <MenuItem danger onClick={() => { del(task.id); close(); }}>
             <Icon name="trash" size={15} /> Delete
           </MenuItem>
         </div>

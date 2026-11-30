@@ -12,6 +12,8 @@ const PRESSABLE = [
   ".nav-row",
   ".group-head",
   ".stepper-today",
+  ".week-day",
+  ".cal-weeknum",
   ".menu-item",
   ".hm-item",
   ".hm-cell",

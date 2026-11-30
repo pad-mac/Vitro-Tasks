@@ -43,8 +43,8 @@ export interface ViewPrefs {
 export const SMART_VIEWS: { id: SmartId; name: string }[] = [
   { id: "all", name: "All" },
   { id: "today", name: "Today" },
-  { id: "next7", name: "Next 7 Days" },
   { id: "thisweek", name: "This Week" },
+  { id: "next7", name: "Next 7 Days" },
   { id: "deadlines", name: "Deadlines" },
   { id: "inbox", name: "Inbox" },
   { id: "completed", name: "Completed" },
@@ -55,7 +55,8 @@ export const SMART_VIEWS: { id: SmartId; name: string }[] = [
 export const SMART_DEFAULTS: Record<SmartId, ViewPrefs> = {
   all: { view_mode: "list", group_by: "list", sort_by: "date" },
   today: { view_mode: "list", group_by: "date", sort_by: "priority" },
-  next7: { view_mode: "list", group_by: "date", sort_by: "priority" },
+  // A board of days (see dayColumns), each day in order of time.
+  next7: { view_mode: "kanban", group_by: "date", sort_by: "date" },
   thisweek: { view_mode: "list", group_by: "date", sort_by: "priority" },
   deadlines: { view_mode: "list", group_by: "deadline", sort_by: "deadline" },
   inbox: { view_mode: "list", group_by: "none", sort_by: "manual" },
@@ -142,7 +143,8 @@ function firstDate(t: Task): string | null {
 }
 
 /** Top-level tasks belonging to a view (subtasks hang under their parent). */
-export function tasksForView(view: ViewRef, data: Data, showCompleted: boolean, today = todayKey()): Task[] {
+/** `wide`: Next 7 Days with everything dated after its seven days too (its board of days goes on as This Month, Next Month, Later). */
+export function tasksForView(view: ViewRef, data: Data, showCompleted: boolean, today = todayKey(), wide = false): Task[] {
   const roots = data.tasks.filter((t) => !t.parent_id);
   const shownIn = (key: VisibilityKey) => (t: Task) => !t.list_id || !data.hidden?.[key].has(t.list_id);
   const shown = (t: Task) => showCompleted || t.status === 0 || !!data.lingering?.[t.id];
@@ -174,7 +176,7 @@ export function tasksForView(view: ViewRef, data: Data, showCompleted: boolean, 
         return d !== null && d <= today && shownIn("today")(t);
       });
     case "next7": {
-      const end = addDays(today, 6);
+      const end = wide ? "9999-12-31" : addDays(today, 6);
       return open.filter((t) => {
         const d = firstDate(t);
         return d !== null && d <= end && shownIn("today")(t);
@@ -241,6 +243,8 @@ export function compareTasks(sort: SortBy): (a: Task, b: Task) => number {
   const nullsLast = (x: string | null, y: string | null) =>
     x === y ? 0 : x === null ? 1 : y === null ? -1 : x < y ? -1 : 1;
   const byPos = (a: Task, b: Task) => a.position - b.position || a.created_at - b.created_at;
+  // Undated tasks with a horizon: an earlier week first (last week's, overdue, before this week's), then the rest.
+  const byWeek = (a: Task, b: Task) => nullsLast(horizonWeek(a.horizon), horizonWeek(b.horizon));
   return (a, b) => {
     // Completed tasks always come last, newest completion first, whatever the sort (pinned or not).
     const ad = a.status !== 0, bd = b.status !== 0;
@@ -249,13 +253,13 @@ export function compareTasks(sort: SortBy): (a: Task, b: Task) => number {
     if (a.pinned !== b.pinned) return b.pinned - a.pinned;
     switch (sort) {
       case "date":
-        return nullsLast(a.start_date, b.start_date) || nullsLast(a.start_time, b.start_time) || byPos(a, b);
+        return nullsLast(a.start_date, b.start_date) || nullsLast(a.start_time, b.start_time) || (!a.start_date && byWeek(a, b)) || byPos(a, b);
       case "deadline":
         return nullsLast(a.deadline_date, b.deadline_date) || nullsLast(a.deadline_time, b.deadline_time) || byPos(a, b);
       case "datedeadline":
-        return nullsLast(firstWhen(a), firstWhen(b)) || byPos(a, b);
+        return nullsLast(firstWhen(a), firstWhen(b)) || (!firstWhen(a) && byWeek(a, b)) || byPos(a, b);
       case "priority":
-        return b.priority - a.priority || nullsLast(a.start_date, b.start_date) || byPos(a, b);
+        return b.priority - a.priority || nullsLast(a.start_date, b.start_date) || (!a.start_date && byWeek(a, b)) || byPos(a, b);
       case "title":
         return a.title.localeCompare(b.title) || byPos(a, b);
       case "created":
@@ -273,7 +277,8 @@ export function compareTasks(sort: SortBy): (a: Task, b: Task) => number {
  */
 export function groupTasks(
   tasks: Task[],
-  prefs: Pick<ViewPrefs, "group_by" | "sort_by">,
+  /** With `view_mode` "kanban", Next 7 Days keeps its later columns even when empty (to drop a card into). */
+  prefs: Pick<ViewPrefs, "group_by" | "sort_by"> & { view_mode?: ViewMode },
   view: ViewRef,
   data: Data,
   today = todayKey(),
@@ -287,14 +292,25 @@ export function groupTasks(
     return { key, label, patch, tone, tasks: custom ? applyRanks(sorted, custom) : sorted };
   };
   if (view.kind === "day") {
-    // Timed first (by time, the planned one or the deadline's), then the rest of the day.
-    const at = (t: Task) => [t.start_date === view.id && !(t.end_date && t.end_date > t.start_date) ? t.start_time : null, t.deadline_date === view.id ? t.deadline_time : null].filter(Boolean).sort()[0] ?? null;
-    const timed = make("timed", "Scheduled", { start_date: view.id }, (t) => !!at(t));
-    timed.tasks = tasks.filter((t) => !!at(t)).sort((a, b) => (a.status !== b.status ? a.status - b.status : at(a)! < at(b)! ? -1 : at(a)! > at(b)! ? 1 : a.position - b.position));
-    const rest = make("allday", "All Day", { start_date: view.id, start_time: null, end_time: null }, (t) => !at(t));
-    return [timed, rest];
+    // What is due that day first (by its time; without one, after), then the day's timed tasks by time, then the rest.
+    const D = view.id;
+    const due = (t: Task) => t.deadline_date === D;
+    const at = (t: Task) => (t.start_date === D && !(t.end_date && t.end_date > t.start_date) ? t.start_time : null);
+    const order = (key: (t: Task) => string | null) => (a: Task, b: Task) => {
+      if (a.status !== b.status) return a.status - b.status;
+      const x = key(a) ?? "~";
+      const y = key(b) ?? "~";
+      return x < y ? -1 : x > y ? 1 : a.position - b.position;
+    };
+    const deadlines = make("deadlines", "Deadlines", { deadline_date: D }, due);
+    deadlines.tasks = tasks.filter(due).sort(order((t) => t.deadline_time));
+    const timed = make("timed", "Scheduled", { start_date: D }, (t) => !due(t) && !!at(t));
+    timed.tasks = tasks.filter((t) => !due(t) && !!at(t)).sort(order(at));
+    const rest = make("allday", "All Day", { start_date: D, start_time: null, end_time: null }, (t) => !due(t) && !at(t));
+    return [deadlines, timed, rest].filter((g) => g.tasks.length || g.key !== "deadlines");
   }
   let groupBy = prefs.group_by;
+  if (view.kind === "smart" && view.id === "next7" && groupBy === "date") return dayColumns(make, today, prefs.view_mode === "kanban");
   // Sections only exist inside one concrete list.
   if (groupBy === "section" && view.kind !== "list") groupBy = "none";
 
@@ -351,6 +367,35 @@ export function groupTasks(
       // Ungrouped: a task dropped in from elsewhere takes on what the view stands for (Today: today).
       return [make("all", "", defaultsForView(view, today), () => true)];
   }
+}
+
+/**
+ * Next 7 Days by date: Overdue, then each of the seven days on its own (Today,
+ * Tomorrow, then by weekday), then This Month, Next Month and Later. A task
+ * goes by its planned date, else its deadline. The days stay when empty (to
+ * drop into); so do the later columns on a board.
+ */
+function dayColumns(make: (key: string, label: string, patch: Partial<Task>, pick: (t: Task) => boolean, tone?: "overdue") => Group, today: string, board: boolean): Group[] {
+  const when = (t: Task) => t.start_date ?? t.deadline_date;
+  const [y, m] = today.split("-").map(Number);
+  const monthStart = (k: number) => {
+    const mm = m - 1 + k;
+    return `${y + Math.floor(mm / 12)}-${String((mm % 12) + 1).padStart(2, "0")}-01`;
+  };
+  const afterWeek = addDays(today, 7);
+  const next = monthStart(1);
+  const afterNext = monthStart(2);
+  const groups: Group[] = [make("overdue", "Overdue", {}, (t) => when(t)! < today, "overdue")];
+  for (let i = 0; i < 7; i++) {
+    const d = addDays(today, i);
+    const label = i === 0 ? "Today" : i === 1 ? "Tomorrow" : `${WEEKDAYS_LONG[(new Date(`${d}T12:00:00`).getDay() + 6) % 7]}, ${shortDay(d)}`;
+    groups.push(make(i === 0 ? "today" : i === 1 ? "tomorrow" : `day:${d}`, label, { start_date: d, horizon: null }, (t) => when(t) === d));
+  }
+  const later = (from: string) => (afterWeek > from ? afterWeek : from);
+  if (afterWeek < next) groups.push(make("month", "This Month", { start_date: afterWeek, horizon: null }, (t) => when(t)! >= afterWeek && when(t)! < next));
+  groups.push(make("nextmonth", "Next Month", { start_date: later(next), horizon: null }, (t) => when(t)! >= later(next) && when(t)! < afterNext));
+  groups.push(make("later", "Later", { start_date: later(afterNext), horizon: null }, (t) => when(t)! >= later(afterNext)));
+  return groups.filter((g) => g.tasks.length || g.key.startsWith("day:") || g.key === "today" || g.key === "tomorrow" || (board && g.key !== "overdue"));
 }
 
 export interface Subgroup {

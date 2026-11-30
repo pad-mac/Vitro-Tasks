@@ -120,8 +120,10 @@ code, kbd { font: calc(12px * var(--ts)) var(--mono); background: var(--active);
    The thumb takes its colour from the scroller's own --sb: a scroller's :hover in
    the thumb's selector is not repainted until the bar itself is touched (it got
    stuck, or showed only over the bar), a change of the scroller's own style is. */
-@property --sb { syntax: "<color>"; inherits: false; initial-value: transparent; }
-:where(html:not(.is-mobile) *) { transition: --sb 220ms ease-out; }
+/* (It must inherit: the thumb is the scroller's pseudo-element and reads the scroller's value. Every
+   element sets its own, so a hovered section does not light up a scroller inside it that is not.) */
+@property --sb { syntax: "<color>"; inherits: true; initial-value: transparent; }
+:where(html:not(.is-mobile) *) { --sb: transparent; transition: --sb 220ms ease-out; }
 :where(html:not(.is-mobile) *:hover) { --sb: var(--line); transition-duration: 90ms; }
 ::-webkit-scrollbar-thumb { background-color: var(--sb); border: 3px solid transparent; background-clip: content-box; border-radius: 6px; }
 ::-webkit-scrollbar-thumb:hover, ::-webkit-scrollbar-thumb:active { background-color: var(--faint); }
@@ -170,6 +172,11 @@ code, kbd { font: calc(12px * var(--ts)) var(--mono); background: var(--active);
 .workspace { position: relative; }
 .sidebar-wrap { position: relative; flex: none; display: flex; min-height: 0; border-right: 1px solid var(--line-soft); }
 .sidebar { flex: 1; min-width: 0; overflow-y: auto; overflow-x: hidden; padding: 12px 10px 20px; }
+/* The scrollbar's track takes room on the right: always reserved (not only once the lists overflow)
+   and counted in the padding, so the rows sit as far from the right edge as from the left (10px). */
+html:not(.is-mobile) .sidebar { scrollbar-gutter: stable; padding-right: 2px; }
+html:not(.is-mobile) .sidebar::-webkit-scrollbar { width: 8px; }
+html:not(.is-mobile) .sidebar::-webkit-scrollbar-thumb { border-width: 2px; }
 .sidebar-resizer { position: absolute; top: 0; bottom: 0; right: -4px; width: 8px; cursor: col-resize; z-index: 3; }
 .sidebar-resizer::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: var(--focus); opacity: 0; transition: opacity var(--fast); }
 .sidebar-resizer:hover::after, html.is-resizing .sidebar-resizer::after { opacity: 0.8; }
@@ -177,8 +184,8 @@ html.is-resizing, html.is-resizing * { cursor: col-resize !important; user-selec
 .sidebar-wrap.is-drawer { position: absolute; left: 0; top: 0; bottom: 0; z-index: 40; background: var(--bg); box-shadow: var(--shadow); border-right: 0; animation: drawer 160ms cubic-bezier(0.2, 0, 0, 1); }
 @keyframes drawer { from { translate: -24px 0; opacity: 0; } }
 /* The closed sidebar's peek: comes out at the window's left edge, swiftly, and goes back the same way. */
-.sidebar-edge { position: absolute; left: 0; top: 0; bottom: 0; width: 6px; z-index: 38; }
-.sidebar-wrap.is-peek { animation: peek-in 150ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.sidebar-edge { position: absolute; left: 0; top: 0; bottom: 0; width: 8px; z-index: 38; }
+.sidebar-wrap.is-peek { animation: peek-in 150ms cubic-bezier(0.2, 0.8, 0.2, 1); border-radius: 0 20px 20px 0; overflow: hidden; }
 .sidebar-wrap.is-peek.is-closing { animation: peek-out 120ms cubic-bezier(0.4, 0, 1, 1) forwards; }
 @keyframes peek-in { from { translate: -100% 0; } }
 @keyframes peek-out { to { translate: -100% 0; } }
@@ -531,7 +538,7 @@ html.is-resizing, html.is-resizing * { cursor: col-resize !important; user-selec
 html:not(.is-mobile) .cal-weeknum:hover { background: var(--hover); color: var(--text); }
 .cal-weeknum.is-drop { background: var(--active); color: var(--text); box-shadow: inset 0 0 0 1.5px var(--faint); }
 /* The tasks of the week's list, as dots in their lists' colours. */
-.cal-weeknum-dots { display: flex; flex-wrap: wrap; justify-content: center; gap: 3px; width: 21px; }
+.cal-weeknum-dots { display: flex; flex-direction: column; align-items: center; gap: 3px; }
 .cal-weeknum-dots i { width: 5px; height: 5px; border-radius: 50%; }
 /* Week view: the number on Monday's line, half over the day before, just above where the line starts. */
 .week-head { position: relative; }
@@ -632,7 +639,9 @@ html.is-resizing-days .cal-chip { pointer-events: none; }
 .week-day { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 3px 0 5px; margin: 0 3px 3px; border-radius: 10px; }
 .week-day i { font-size: calc(12.5px * var(--ts)); font-style: normal; color: var(--faint); }
 .week-day-num { font-size: calc(15px * var(--ts)); font-weight: 500; width: 28px; height: 28px; display: inline-grid; place-items: center; border-radius: 50%; font-variant-numeric: tabular-nums; transition: background var(--fast); }
-html:not(.is-mobile) .week-day-num:hover { background: var(--active); }
+html:not(.is-mobile) .week-day:hover { background: var(--hover); }
+.week-day { transition: background var(--fast); }
+.is-mobile .week-day.is-pressed, .is-mobile .cal-weeknum.is-pressed { background: var(--active); }
 .week-day.is-today .week-day-num { background: var(--muted); color: var(--bg); }
 .week-day.has-deadline { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--signal) 75%, transparent); }
 .week-allday { position: relative; flex: none; box-sizing: content-box; border-block: 1px solid var(--line-soft); overflow: hidden; }
@@ -1508,7 +1517,7 @@ html:not(.is-mobile) .list-view { container: tasks / inline-size; }
 .m-week > .cal-weeknum { flex: none; width: 22px; padding-top: 9px; gap: 5px; font-size: calc(10.5px * var(--ts)); }
 .m-week > .cal-weeknum:not(.is-inline) { border-left: 0; border-right: 0; }
 .m-week:first-child > .cal-weeknum { border-top: 0; }
-.m-week > .cal-weeknum .cal-weeknum-dots { width: 13px; gap: 3px; }
+.m-week > .cal-weeknum .cal-weeknum-dots { gap: 3px; }
 /* No vertical lines; numbers centred; today and the open day as circles. */
 .is-mobile .cal-cell { border-left: 0; padding: 30px 1px 2px; border-radius: 10px; }
 .is-mobile .cal-daynum { left: 50%; top: 4px; transform: translateX(-50%); margin: 0; width: 24px; min-width: 0; height: 24px; padding: 0; border-radius: 50%; font-size: calc(14px * var(--ts)); font-weight: 500; }
@@ -1855,3 +1864,37 @@ html:not(.is-mobile) .week-event .cal-chip { background: color-mix(in srgb, var(
 
 /* The phone's hold menu: a set deadline's mark is red too. */
 .hold-menu .hm-item:has(.hm-deadline) > .icon { color: var(--red); }
+
+/* ---------- Deleting a repeating task: only this one, or all ---------- */
+.ask-layer { position: fixed; inset: 0; z-index: 330; display: grid; place-items: center; }
+.ask-scrim { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.18); animation: fade var(--fast); }
+.ask { position: relative; display: flex; flex-direction: column; gap: 6px; width: min(320px, calc(100vw - 40px)); padding: 16px; border-radius: 16px; background: var(--float); border: 1px solid var(--line); box-shadow: var(--shadow); animation: pop var(--fast); }
+.ask-title { font-weight: 600; font-size: calc(14.5px * var(--ts)); overflow-wrap: anywhere; }
+.ask-text { margin: 0 0 8px; color: var(--muted); font-size: calc(12.5px * var(--ts)); }
+.ask-btn { height: 36px; border-radius: 10px; background: var(--hover); font-weight: 500; transition: background var(--fast); }
+html:not(.is-mobile) .ask-btn:hover { background: var(--active); }
+.ask-btn.is-danger { color: var(--red); }
+.ask-btn.is-quiet { background: none; color: var(--muted); }
+.ask-layer.is-closing { pointer-events: none; opacity: 0; transition: opacity 110ms; }
+/* Phone: the choice sits low, within the thumb's reach, with bigger buttons. */
+.is-mobile .ask-layer { place-items: end center; padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 16px); }
+.is-mobile .ask { width: calc(100vw - 24px); border-radius: 22px; padding: 18px 14px 12px; }
+.is-mobile .ask-title { font-size: calc(16px * var(--ts)); padding: 0 4px; }
+.is-mobile .ask-text { font-size: calc(14px * var(--ts)); padding: 0 4px; }
+.is-mobile .ask-btn { height: 48px; border-radius: 14px; font-size: calc(16px * var(--ts)); }
+.is-mobile .ask-btn.is-pressed, .is-mobile .ask-btn:active { background: var(--active); }
+
+/* ---------- Next 7 Days: the list floating at the board's right ---------- */
+.kanban-wrap.has-side > .kanban::after { content: ""; flex: none; width: 308px; height: 1px; }
+.board-side { position: absolute; top: 0; right: 16px; bottom: 16px; z-index: 5; width: 300px; display: flex; flex-direction: column; padding: 2px 8px 8px; background: var(--float); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow); }
+.board-side-head { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 0 0 4px; flex: none; }
+.board-side-pick { min-width: 0; }
+.board-side-title { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: calc(15px * var(--ts)); }
+.board-side-title b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-side-title > .icon { flex: none; color: var(--muted); transform: rotate(90deg); }
+.board-side-body { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; gap: 6px; padding: 2px 2px 6px; margin: 0 -2px; }
+.board-side-body.is-scrolled { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 14px); mask-image: linear-gradient(to bottom, transparent, #000 14px); }
+.side-group { position: relative; display: flex; flex-direction: column; gap: 2px; min-height: 36px; border-radius: var(--r-lg); transition: background var(--fast); }
+.side-group.is-drop { background: var(--hover); }
+.side-group > .drop-line { left: 4px; right: 4px; }
+.side-group .lane-head .dot { flex: none; }

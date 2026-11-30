@@ -1,5 +1,7 @@
 import { useMemo, useRef, useState, type PointerEvent } from "react";
 import { SMART_VIEWS, childLists, countOpen, hiddenLists, listWithDescendants, type SmartId, type ViewRef } from "../lib/views";
+import { todayKey } from "../lib/dates";
+import { thisWeek } from "../lib/horizon";
 import type { List } from "../shared/schema";
 import { hiddenSmartViews, useStore } from "../store";
 import { useDropTarget } from "./tasks";
@@ -25,13 +27,18 @@ function SmartRow({ id, name, count }: { id: SmartId; name: string; count: numbe
   const setView = useStore((s) => s.setView);
   const updateTask = useStore((s) => s.updateTask);
   const me: ViewRef = { kind: "smart", id };
+  // A task dropped on Inbox goes there; on Today it is planned for today, on This Week it goes into this week
+  // (as the quick dates of the task menus do).
+  const takes = id === "inbox" || id === "today" || id === "thisweek";
   const drop = useDropTarget((taskId) => {
     if (id === "inbox") void updateTask(taskId, { list_id: null });
+    else if (id === "today") void updateTask(taskId, { start_date: todayKey(), end_date: null, end_time: null });
+    else if (id === "thisweek") void updateTask(taskId, { horizon: thisWeek(todayKey()) });
   });
   return (
     <button
       type="button"
-      className={`nav-row ${sameView(view, me) ? "is-active" : ""} ${drop.over && id === "inbox" ? "is-drop" : ""} ${id === "deadlines" ? "nav-deadlines" : ""}`}
+      className={`nav-row ${sameView(view, me) ? "is-active" : ""} ${drop.over && takes ? "is-drop" : ""} ${id === "deadlines" ? "nav-deadlines" : ""}`}
       onClick={() => setView(me)}
       {...drop.props}
     >

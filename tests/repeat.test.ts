@@ -104,3 +104,29 @@ describe("repeat rules", () => {
     expect(sameRule("FREQ=WEEKLY;INTERVAL=2", "FREQ=WEEKLY;INTERVAL=1")).toBe(false);
   });
 });
+
+describe("an occurrence left out", () => {
+  it("is written into the rule, skipped by the series, and dropped once the task has passed it", async () => {
+    const { withoutOccurrence, parseRule, occurrences, advance } = await import("../src/lib/repeat");
+    const weekly = "FREQ=WEEKLY;INTERVAL=1";
+    const out = withoutOccurrence(weekly, "2026-12-09");
+    expect(out).toBe("FREQ=WEEKLY;INTERVAL=1;EXDATE=20261209");
+    expect(withoutOccurrence(out, "2026-12-09")).toBe(out);
+    expect(occurrences(parseRule(out)!, "2026-12-02", "2026-12-01", "2026-12-23")).toEqual(["2026-12-02", "2026-12-16", "2026-12-23"]);
+    // Done on its date: the next one is the 16th (the 9th is left out), and the rule forgets the 9th.
+    expect(advance(out, "2026-12-02", "2026-12-02")).toEqual({ date: "2026-12-16", repeat: weekly });
+    // Two left out, one passed: only the later one stays.
+    const two = withoutOccurrence(out, "2026-12-30");
+    expect(advance(two, "2026-12-02", "2026-12-02")).toEqual({ date: "2026-12-16", repeat: "FREQ=WEEKLY;INTERVAL=1;EXDATE=20261230" });
+  });
+
+  it("deleting only the current occurrence moves the task on, without a done copy", async () => {
+    const { skipRows } = await import("../src/lib/complete");
+    const t = { id: "w", parent_id: null, start_date: "2026-12-02", end_date: null, deadline_date: null, repeat: "FREQ=WEEKLY;INTERVAL=1", status: 0 } as never;
+    const kid = { id: "k", parent_id: "w", status: 1, completed_at: 5 } as never;
+    const rows = skipRows(t, [kid], "2026-12-01")!;
+    expect(rows.map((r) => [r.id, r.start_date ?? null, r.status])).toEqual([["w", "2026-12-09", 0], ["k", null, 0]]);
+    // The last of a counted series: nothing follows.
+    expect(skipRows({ ...(t as object), repeat: "FREQ=WEEKLY;INTERVAL=1;COUNT=1" } as never, [], "2026-12-01")).toBeNull();
+  });
+});

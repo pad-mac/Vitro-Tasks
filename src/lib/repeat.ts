@@ -34,12 +34,14 @@ export interface Rule {
   count: number | null;
   /** The next date counts from the day the task was done. */
   fromDone: boolean;
+  /** Single dates left out of the series (an occurrence deleted on its own), "YYYY-MM-DD", sorted. */
+  except: string[];
 }
 
 const FREQS: Freq[] = ["DAILY", "WEEKLY", "MONTHLY", "YEARLY"];
 
 export function newRule(freq: Freq, interval = 1): Rule {
-  return { freq, interval, days: [], nth: null, monthDays: [], month: null, until: null, count: null, fromDone: false };
+  return { freq, interval, days: [], nth: null, monthDays: [], month: null, until: null, count: null, fromDone: false, except: [] };
 }
 
 // ---------- Day numbers ----------
@@ -128,6 +130,15 @@ function readRule(text: string): Rule | null {
     until: until ? `${until[1]}-${until[2]}-${until[3]}` : null,
     count: count >= 1 ? count : null,
     fromDone: kv.get("X-FROM") === "DONE",
+    except: [
+      ...new Set(
+        (kv.get("EXDATE") ?? "")
+          .split(",")
+          .map((x) => /^(\d{4})(\d{2})(\d{2})/.exec(x.trim()))
+          .filter((m): m is RegExpExecArray => !!m)
+          .map((m) => `${m[1]}-${m[2]}-${m[3]}`),
+      ),
+    ].sort(),
   };
   // The nth weekday of a month is one weekday.
   if (rule.nth !== null) {
@@ -150,7 +161,15 @@ export function formatRule(r: Rule): string {
   if (r.until) out.push(`UNTIL=${r.until.replace(/-/g, "")}`);
   if (r.count) out.push(`COUNT=${r.count}`);
   if (r.fromDone) out.push("X-FROM=DONE");
+  if (r.except.length) out.push(`EXDATE=${r.except.map((d) => d.replace(/-/g, "")).join(",")}`);
   return out.join(";");
+}
+
+/** The rule with one date left out of its series (deleting that occurrence alone). */
+export function withoutOccurrence(text: string, date: string): string {
+  const r = parseRule(text);
+  if (!r || r.except.includes(date)) return text;
+  return formatRule({ ...r, except: [...r.except, date].sort() });
 }
 
 // ---------- Occurrences ----------
@@ -204,7 +223,9 @@ function periodOf(r: Rule, b: number, n: number): number {
 function* series(r: Rule, b: number, from: number): Generator<number> {
   const until = r.until ? num(r.until) : Infinity;
   let left = r.count ?? Infinity;
-  if (b >= from) yield b;
+  // Dates left out still count towards COUNT (as in iCalendar), they are only not shown.
+  const out = r.except.length ? new Set(r.except.map(num)) : null;
+  if (b >= from && !out?.has(b)) yield b;
   if (--left <= 0) return;
   // Without a count nothing before `from` matters, so start in its period.
   let p = r.count === null && from > b ? Math.max(0, periodOf(r, b, from) - 1) : 0;
@@ -215,7 +236,7 @@ function* series(r: Rule, b: number, from: number): Generator<number> {
       if (n <= b) continue;
       if (n > until) return;
       any = true;
-      if (n >= from) yield n;
+      if (n >= from && !out?.has(n)) yield n;
       if (--left <= 0) return;
     }
     empty = any ? 0 : empty + 1;
@@ -267,7 +288,10 @@ export function advance(text: string, base: string, today: string): { date: stri
     if (rule.until && date > rule.until) date = null;
   } else date = nextOccurrence(rule, base, base > today ? base : today);
   if (!date) return null;
-  return { date, repeat: rule.count !== null ? formatRule({ ...rule, count: rule.count - 1 }) : text };
+  // Dates left out that are now behind the task are dropped from the rule.
+  const except = rule.except.filter((d) => d > date!);
+  const changed = rule.count !== null || except.length !== rule.except.length;
+  return { date, repeat: changed ? formatRule({ ...rule, count: rule.count !== null ? rule.count - 1 : null, except }) : text };
 }
 
 /**
@@ -366,7 +390,7 @@ export function repeatPresets(base: string): { label: string; detail: string; re
 
 /** A rule without the days its base date gives anyway ("weekly on Tu" for a Tuesday is plain weekly). */
 function bare(r: Rule, base: string | null): Rule {
-  const out = { ...r, until: null, count: null };
+  const out = { ...r, until: null, count: null, except: [] };
   if (!base) return out;
   const n = num(base);
   const [, m, d] = parts(n);

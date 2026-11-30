@@ -21,7 +21,8 @@ import { moveInOrder, orderKey, parseRanks, positionsFor, ranksFor } from "./lib
 import { readTickTick, readVitroCsv, writeVitroCsv } from "./lib/transfer";
 import { FONT_FILE, FONT_MAX_BYTES, FONT_SLOTS, isVariable, toBase64, type FontSlot } from "./lib/fonts";
 import { separateWhen } from "./lib/horizon";
-import { repeatStep as makeRepeatStep, stepRows, type RepeatStep } from "./lib/complete";
+import { repeatStep as makeRepeatStep, skipRows, stepRows, type RepeatStep } from "./lib/complete";
+import { withoutOccurrence } from "./lib/repeat";
 import { colorForNew, defaultPalette } from "./lib/palettes";
 import {
   computePrefs,
@@ -177,7 +178,7 @@ export const anchorOf = (el: Element): Anchor => {
 
 export type MenuTarget =
   /** `h`: height of the item the menu belongs to (it opens below the item, or above it when there is no room). `page`: open straight on a sub page. */
-  | { kind: "task" | "list"; id: string; x: number; y: number; h?: number; page?: "date" | "deadline" | "move" }
+  | { kind: "task" | "list"; id: string; x: number; y: number; h?: number; page?: "date" | "deadline" | "move"; day?: string }
   | { kind: "layer"; id: "tasks" | "calendar"; x: number; y: number }
   | { kind: "window"; id: string; x: number; y: number };
 
@@ -286,6 +287,9 @@ interface State {
   bubbleView: TaskViewRef;
   setBubble(open: boolean): void;
   setBubbleView(view: TaskViewRef): void;
+  /** Next 7 Days' board: the list floating at its right (This Week to begin with; kept per device). */
+  boardSide: TaskViewRef;
+  setBoardSide(view: TaskViewRef): void;
   /** The phone calendar's open day (its day list under the week), for the add button. */
   calOpenDay: string | null;
   /** A task opened from its popup in the side pane, for as long as it stays open there (then popups again). */
@@ -389,6 +393,14 @@ interface State {
   /** Completes open tasks (and their open subtasks) as one step the undo button takes back. */
   completeTasks(ids: string[], opts?: { quiet?: boolean; silent?: boolean }): Promise<void>;
   deleteTask(id: string): Promise<void>;
+  /** A repeating task asks first: only this occurrence (`day`: a later one in the calendar), or all of them. */
+  askDelete: { id: string; day: string | null } | null;
+  /** Phone: what the open add sheet adds (the calendar keeps showing a swept time or range meanwhile). */
+  addPending: Partial<Task> | null;
+  requestDelete(id: string, day?: string | null): void;
+  closeAskDelete(): void;
+  /** Deletes one occurrence of a repeating task: its current one moves it on, a later one is left out of its rule. */
+  deleteOccurrence(id: string, day?: string | null): Promise<void>;
   /** The trash: deleted tasks (subtasks deleted with their task travel with it), last deleted first; null until read. */
   trash: TrashItem[] | null;
   loadTrash(): Promise<void>;
@@ -646,6 +658,8 @@ export const useStore = create<State>((set, get) => {
     anchor: null,
     composer: null,
     menu: null,
+    askDelete: null,
+    addPending: null,
     dropHint: null,
     renamingListId: null,
     focusSubtask: false,
@@ -672,6 +686,7 @@ export const useStore = create<State>((set, get) => {
     paneOnce: false,
     bubble: false,
     bubbleView: { kind: "smart", id: "thisweek" },
+    boardSide: { kind: "smart", id: "thisweek" },
     calOpenDay: null,
     pointerIn: "main",
     splitView: { kind: "smart", id: "today" },
@@ -722,6 +737,12 @@ export const useStore = create<State>((set, get) => {
         const textSize = clampTextSize(Number(await getMeta(db, "text_size")));
         applyTextSize(textSize);
         set({ calWeeks, calDays, calMonthLike, calWrap, textSize, ...readSplits(await getMeta(db, "splits")), ...readSplitCal(await getMeta(db, "split_cal")) });
+        try {
+          const side = JSON.parse((await getMeta(db, "board_side")) ?? "null") as TaskViewRef | null;
+          if (side && (side.kind === "smart" || side.kind === "list" || side.kind === "week") && typeof side.id === "string") set({ boardSide: side });
+        } catch {
+          /* the default */
+        }
         set({ theme, shortcut, servers, defaultServer, showDetails, sidebarWidth, shortcuts, calMode, sync: { status: servers.some((x) => x.enabled) ? "idle" : "off" } });
         // A detached window starts on the view it was opened from.
         const handoff = get().detached ? takeHandoff<ViewRef>() : null;
@@ -861,6 +882,10 @@ export const useStore = create<State>((set, get) => {
     },
     setBubbleView(view) {
       set({ bubbleView: view });
+    },
+    setBoardSide(view) {
+      set({ boardSide: view });
+      void setMeta(db, "board_side", JSON.stringify(view));
     },
     openInPane(id) {
       set({ selectedId: id, composer: null, focusSubtask: false, paneOnce: true });
@@ -1244,6 +1269,30 @@ export const useStore = create<State>((set, get) => {
       }
       for (const step of steps) await applyRepeatStep(step);
       for (const x of all) await get().updateTask(x, { status: 1, completed_at: at });
+    },
+
+    requestDelete(id, day = null) {
+      const t = get().tasks.find((x) => x.id === id);
+      if (!t) return;
+      if (t.repeat && t.status === 0 && !t.parent_id && (t.start_date || t.deadline_date)) return set({ askDelete: { id, day } });
+      void get().deleteTask(id);
+    },
+    closeAskDelete() {
+      set({ askDelete: null });
+    },
+    async deleteOccurrence(id, day = null) {
+      set({ askDelete: null });
+      const cur = get().tasks.find((t) => t.id === id);
+      if (!cur?.repeat) return;
+      const base = cur.start_date ?? cur.deadline_date;
+      if (day && base && day > base) return get().updateTask(id, { repeat: withoutOccurrence(cur.repeat, day) });
+      const rows = skipRows(cur, get().tasks.filter((t) => t.parent_id === id));
+      // The last one: nothing follows, so the task goes.
+      if (!rows) return get().deleteTask(id);
+      let tasks = get().tasks;
+      for (const r of rows) tasks = replace(tasks, r);
+      set({ tasks, selectedId: get().selectedId === id ? null : get().selectedId });
+      for (const r of rows) stamp(r, (await save("tasks", r)).updated_at);
     },
 
     async deleteTask(id) {

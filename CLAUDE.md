@@ -93,6 +93,9 @@ The repo is `pad-mac/Vitro-Tasks` (public). Vitro Tasks is Patrick's own task an
 - Grid lines have one owner each, set by an explicit class: every day cell draws its **left** line, the row's first (`is-first`) none, a week-number lane its own. Never `:last-of-type` or similar for lines (it broke when span bars joined the row).
 - Views: `{kind: "day", id}` is a day's overview (Scheduled, then All Day), opened from a day's number; `viewKey` shares one key for all days.
 - Phone week view: the hours scroll natively (`touch-action: pan-y`); sideways the days follow the finger (`useGlide` grab/follow/release). Holds (tasks, days, hours) set `touchClaimed()` so the swipe keeps out.
+- A hold owns the touch from its haptic tick: every touchmove is cancelled from then on. A touch's events keep going to the element it started on even once React removed it (a day paged away); `useTouchGestures` forwards them from there.
+- Repeats: `EXDATE=YYYYMMDD,…` in the rule leaves single occurrences out (deleting a later one alone); `advance` drops the ones behind the task. Deleting the current one moves the task on without a done copy (`skipRows`).
+- Scrollbars: the thumb reads the scroller's `--sb` (a registered, inherited property set on every element). Check such things by their painted pixels, not their computed values.
 
 ## Design rules (his words and standards)
 

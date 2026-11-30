@@ -184,15 +184,21 @@ describe("a day's overview", () => {
   const d: Data = { lists, sections, tasks: dayTasks };
   const view = { kind: "day", id: D } as const;
 
-  it("holds what the calendar shows that day: timed by time first, then the rest", () => {
+  it("holds what the calendar shows that day: its deadlines, then timed by time, then the rest", () => {
     const shown = tasksForView(view, d, false, TODAY);
     expect(ids(shown)).toBe(["allday", "due", "dueday", "early", "late", "span"].sort().join(""));
     const groups = groupTasks(shown, { group_by: "list", sort_by: "priority" }, view, d, TODAY);
-    expect(groups.map((g) => g.label)).toEqual(["Scheduled", "All Day"]);
-    expect(groups[0].tasks.map((t) => t.id)).toEqual(["early", "due", "late"]);
+    expect(groups.map((g) => g.label)).toEqual(["Deadlines", "Scheduled", "All Day"]);
+    // Due that day: by the deadline's time, the one without a time after.
+    expect(groups[0].tasks.map((t) => t.id)).toEqual(["due", "dueday"]);
+    expect(groups[0].patch).toEqual({ deadline_date: D });
+    expect(groups[1].tasks.map((t) => t.id)).toEqual(["early", "late"]);
     // A span over several days is all-day on each of them, even with a time.
-    expect(ids(groups[1].tasks)).toBe(["allday", "dueday", "span"].sort().join(""));
-    expect(groups[1].patch).toEqual({ start_date: D, start_time: null, end_time: null });
+    expect(ids(groups[2].tasks)).toBe(["allday", "span"].sort().join(""));
+    expect(groups[2].patch).toEqual({ start_date: D, start_time: null, end_time: null });
+    // Nothing due: no Deadlines heading.
+    const none = groupTasks(shown.filter((t) => !t.deadline_date), { group_by: "none", sort_by: "priority" }, view, d, TODAY);
+    expect(none.map((g) => g.label)).toEqual(["Scheduled", "All Day"]);
   });
 
   it("shows a repeating task's later occurrence on its day", () => {
@@ -208,5 +214,16 @@ describe("grouped by list", () => {
     const groups = groupTasks(tasksForView({ kind: "smart", id: "all" }, { lists: coloured, sections, tasks }, false, TODAY), { group_by: "list", sort_by: "manual" }, { kind: "smart", id: "all" }, { lists: coloured, sections, tasks }, TODAY);
     expect(groups.find((g) => g.key === "home")?.color).toBe("#400");
     expect(groups.find((g) => g.key === "inbox")?.color).toBe("var(--faint)");
+  });
+});
+
+describe("date sorts and horizons", () => {
+  it("last week's tasks (overdue) come before this week's", () => {
+    const tw = task({ id: "tw", horizon: "week:2026-11-16", position: 1 });
+    const lw = task({ id: "lw", horizon: "week:2026-11-09", position: 2 });
+    const none = task({ id: "none", position: 0 });
+    for (const sort of ["date", "datedeadline", "priority"] as const) {
+      expect([tw, none, lw].sort(compareTasks(sort)).map((t) => t.id)).toEqual(["lw", "tw", "none"]);
+    }
   });
 });

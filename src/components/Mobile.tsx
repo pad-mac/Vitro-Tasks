@@ -710,8 +710,10 @@ export function useTouchGestures() {
         if (moved) reset();
         return;
       }
-      if (!moved) return;
+      // From the haptic tick on, every move is the hold's, the smallest too: a scroll that once
+      // started could not be stopped any more, and it competed with the sweep.
       e.preventDefault();
+      if (!moved) return;
       if (el.matches(".cal-cell") && el.dataset.day) {
         range = { a: el.dataset.day, b: el.dataset.day };
         el.classList.remove("is-lifted");
@@ -797,6 +799,39 @@ export function useTouchGestures() {
         if (e.type === "click") swallowClickUntil = 0;
       }
     };
+    // A touch's events go to the element it started on, even once that has left the page (a dragged
+    // entry's day scrolled away as the days moved on): they no longer reach the document then. Its own
+    // listeners still get them, so they are passed on from there while it is detached.
+    let origin: EventTarget | null = null;
+    const viaOrigin = (f: (e: TouchEvent) => void) => (e: TouchEvent) => {
+      if (!(e.currentTarget as Node).isConnected) f(e);
+    };
+    const fwdMove = viaOrigin((e) => onMove(e));
+    const fwdEnd = viaOrigin(() => {
+      onEnd();
+      setTimeout(unhook);
+    });
+    const fwdCancel = viaOrigin(() => {
+      onCancel();
+      setTimeout(unhook);
+    });
+    const unhook = () => {
+      if (!origin) return;
+      origin.removeEventListener("touchmove", fwdMove as EventListener);
+      origin.removeEventListener("touchend", fwdEnd as EventListener);
+      origin.removeEventListener("touchcancel", fwdCancel as EventListener);
+      origin = null;
+    };
+    const hook = (e: TouchEvent) => {
+      unhook();
+      origin = e.target;
+      origin?.addEventListener("touchmove", fwdMove as EventListener, { passive: false });
+      origin?.addEventListener("touchend", fwdEnd as EventListener);
+      origin?.addEventListener("touchcancel", fwdCancel as EventListener);
+    };
+    const end = () => setTimeout(unhook);
+    document.addEventListener("touchstart", hook, { passive: true, capture: true });
+    document.addEventListener("touchend", end, { capture: true });
     document.addEventListener("touchstart", onStart, { passive: true });
     document.addEventListener("touchmove", onMove, { passive: false });
     document.addEventListener("touchend", onEnd);
@@ -804,6 +839,9 @@ export function useTouchGestures() {
     document.addEventListener("click", onClick, true);
     document.addEventListener("mousedown", onClick, true);
     return () => {
+      unhook();
+      document.removeEventListener("touchstart", hook, { capture: true });
+      document.removeEventListener("touchend", end, { capture: true });
       document.removeEventListener("mousedown", onClick, true);
       document.removeEventListener("touchstart", onStart);
       document.removeEventListener("touchmove", onMove);
@@ -945,6 +983,7 @@ function dragCopy(copy: HTMLElement, id: string, from: { x: number; y: number },
   };
   let raf = 0;
   let done = false;
+  let edgeAt = 0;
 
   const send = (name: "vitro:touchover" | "vitro:touchdrop", target: Element) =>
     last && target.dispatchEvent(new CustomEvent<TouchDragDetail>(name, { detail: { id, y: last.y } }));
@@ -1003,7 +1042,7 @@ function dragCopy(copy: HTMLElement, id: string, from: { x: number; y: number },
   const tick = () => {
     if (last) {
       const at = document.elementFromPoint(last.x, last.y);
-      const scroller = at?.closest<HTMLElement>(".list-view, .column-body, .m-day-list, .detail-body");
+      const scroller = at?.closest<HTMLElement>(".list-view, .column-body, .m-day-list, .detail-body, .week-scroll");
       const sc = scroller?.getBoundingClientRect();
       if (scroller && sc) {
         const bottom = Math.min(sc.bottom, barTop - 8);
@@ -1015,6 +1054,17 @@ function dragCopy(copy: HTMLElement, id: string, from: { x: number; y: number },
       if (board && bc) {
         if (last.x < bc.left + 36) board.scrollLeft -= 8;
         else if (last.x > bc.right - 36) board.scrollLeft += 8;
+      }
+      // At the week view's sides the days move on, one at a time, while the finger stays there.
+      const week = at?.closest<HTMLElement>(".week")?.querySelector<HTMLElement>(".week-scroll .week-pane")?.getBoundingClientRect();
+      if (week && last.y > week.top) {
+        const dir = last.x < week.left + 22 ? -1 : last.x > week.right - 22 ? 1 : 0;
+        const now = performance.now();
+        if (dir && now - edgeAt > 600) {
+          edgeAt = now;
+          window.dispatchEvent(new CustomEvent("vitro:weekedge", { detail: dir }));
+          haptic("selection");
+        }
       }
       hover();
     }

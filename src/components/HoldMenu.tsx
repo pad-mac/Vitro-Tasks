@@ -228,7 +228,7 @@ function run(id: string, key: string, rect: DOMRect) {
   else if (key === "wontdo") void st.setWontDo(id);
   else if (key === "reopen") void st.toggleTask(id);
   else if (key === "duplicate") void st.duplicateTask(id);
-  else if (key === "delete") void st.deleteTask(id);
+  else if (key === "delete") later(() => st.requestDelete(id));
 }
 
 function useHold() {
