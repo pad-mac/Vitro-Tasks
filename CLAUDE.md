@@ -19,7 +19,7 @@ The repo is `pad-mac/Vitro-Tasks` (public). Vitro Tasks is Patrick's own task an
   - `widgets/`: the WidgetKit extension. `Shared.swift`, `Live.swift` (an actor that does the network), `Intents.swift`, List, Day, Week, `LockWidgets.swift`, `Controls.swift`.
   - `preview/`: renders widget PNGs on macOS for CI.
   - `app/`: native bits in the app target, e.g. `LaunchLinks.m`.
-- `scripts/ios-widgets.mjs`: patches the Tauri-generated Xcode project (xcodegen) to add the widget extension, the share extension (`ios/share`, `app.vitro.tasks.share`) and the app's Shortcuts action (`ios/intents/AddTask.swift`). The share extension and the app compile `ios/widgets/Shared.swift` + `Live.swift` and bundle `core.js`: they save a task with `Live.add` (core `add`), as the widgets save ticks. The app's iOS minimum is 17.0 (tauri.conf.json) for that.
+- `scripts/ios-widgets.mjs`: patches the Tauri-generated Xcode project (xcodegen) to add the widget extension, the share extension (`ios/share`, `app.vitro.tasks.share`) and the app's Shortcuts action (`ios/intents/AddTask.swift`). The share extension and the app compile `ios/widgets/Shared.swift` + `Live.swift` and bundle `core.js`: they save a task with `Live.add` (core `add`), as the widgets save ticks. `Live`/`Shared` need iOS 15 and the action is marked iOS 17. tauri.conf.json asks for 17.0, but the built app reported a minimum of 15.0 (0.21.0's CI build), which also works.
 - `server/`: the sync server, its Dockerfile and docker-compose.
 - `.github/workflows/`: `build.yml` (Windows, tests, server image, release) and `ios.yml`.
 
