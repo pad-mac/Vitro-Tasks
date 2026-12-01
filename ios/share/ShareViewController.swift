@@ -1,6 +1,10 @@
-// The share sheet's "Vitro Tasks": a small add card over the app being shared
-// from (Safari, Mail, Notes …). The shared text, or a page's title, is the
-// title; a link goes into the description. The title reads as in the app's
+// The share sheet's "Vitro Tasks" (also Shortcuts' "Share with Apps"): a small
+// add card over the app being shared from (Safari, Mail, Notes …), and nothing
+// else drawn: the extension asks for a full-screen, see-through presentation
+// (NSExtensionShareWantsFullScreenPresentation, scripts/ios-widgets.mjs), and
+// since iOS 26 the sheet iOS still wraps it in is cleared (clearCard). The
+// shared text, or a page's title, is the title (a file: its name); a link goes
+// into the description. The title reads as in the app's
 // quick add (tomorrow 14:00, ^fri, !high, #list, at Place). The task is saved
 // as the widgets save a tick (ios/widgets/Live.swift): queued in the app group,
 // sent to its server at once, and taken over by the app when it comes forward.
@@ -28,12 +32,45 @@ final class ShareViewController: UIViewController {
     }
     let host = UIHostingController(rootView: ComposeView(model: model))
     host.view.backgroundColor = .clear
+    host.view.isOpaque = false
     addChild(host)
     host.view.frame = view.bounds
     host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     view.addSubview(host.view)
     host.didMove(toParent: self)
     read()
+  }
+
+  override func viewWillAppear(_ animated: Bool) {
+    super.viewWillAppear(animated)
+    clearCard()
+  }
+
+  override func viewIsAppearing(_ animated: Bool) {
+    super.viewIsAppearing(animated)
+    clearCard()
+  }
+
+  override func viewDidLayoutSubviews() {
+    super.viewDidLayoutSubviews()
+    clearCard()
+  }
+
+  /// Since iOS 26 the sheet a share extension is shown in is made in its own process, under this
+  /// view: its backgrounds are cleared, so only the card shows over the app. (No private class or
+  /// API: it only walks the views above this one. Before iOS 26 there is nothing of ours to clear.)
+  private func clearCard() {
+    guard #available(iOS 26, *) else { return }
+    var below: UIView = view
+    while let v = below.superview {
+      if let filled = v.backgroundColor, filled != .clear {
+        // The sheet's own material and grabber sit beside the content.
+        for other in v.subviews where other !== below { other.isHidden = true }
+        v.backgroundColor = .clear
+      }
+      v.layer.shadowOpacity = 0
+      below = v
+    }
   }
 
   /// What was shared: a link (with the page's title, when the app gives one) and/or text.
@@ -43,7 +80,13 @@ final class ShareViewController: UIViewController {
     let titles = items.compactMap { ($0.attributedTitle ?? $0.attributedContentText)?.string.trimmingCharacters(in: .whitespacesAndNewlines) }
     if let title = titles.first(where: { !$0.isEmpty }) { model.prefill(title: title) }
     for provider in items.flatMap({ $0.attachments ?? [] }) {
-      if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
+      if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) || (!provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) && !provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier)) {
+        // A file, a picture, a contact …: its name is the title (the extension takes anything, so
+        // that Shortcuts' "Share with Apps" lists it).
+        if let name = provider.suggestedName, !name.isEmpty {
+          DispatchQueue.main.async { model.take(name: name) }
+        }
+      } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
         provider.loadItem(forTypeIdentifier: UTType.url.identifier) { [weak model] item, _ in
           let url = (item as? URL) ?? (item as? String).flatMap(URL.init(string:)) ?? (item as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) }
           guard let url else { return }
@@ -75,7 +118,12 @@ final class ComposeModel: ObservableObject {
     if self.title.isEmpty { self.title = title }
   }
 
+  func take(name: String) {
+    if title.isEmpty { title = (name as NSString).deletingPathExtension }
+  }
+
   func take(url: URL) {
+    if url.isFileURL { return take(name: url.lastPathComponent) }
     // A link shared as text ("Look at https://…") is a link all the same.
     self.url = url
     if title.isEmpty { title = pageTitle ?? url.host ?? "" }
@@ -128,9 +176,11 @@ struct ComposeView: View {
 
   var body: some View {
     ZStack(alignment: .bottom) {
-      // The app shared from stays in view, dimmed; a tap on it cancels.
-      Color.black.opacity(scheme == .dark ? 0.35 : 0.18)
+      // Only the card is drawn: the app shared from stays as it is. A tap on it cancels
+      // (a scrim too faint to see catches the tap).
+      Color.black.opacity(0.001)
         .ignoresSafeArea()
+        .contentShape(Rectangle())
         .onTapGesture { model.finish(false) }
       VStack(alignment: .leading, spacing: 12) {
         HStack(spacing: 10) {

@@ -100,10 +100,13 @@ targets:
         NSExtension:
           NSExtensionPointIdentifier: com.apple.share-services
           NSExtensionPrincipalClass: ShareViewController
+          # Shown full screen and see-through over the app shared from (only the card is drawn),
+          # not in the system's sheet (as Firefox's share extension asks for it).
+          NSExtensionShareWantsFullScreenPresentation: true
           NSExtensionAttributes:
-            NSExtensionActivationRule:
-              NSExtensionActivationSupportsText: true
-              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+            # Any input: Shortcuts' "Share with Apps" lists only extensions that take what it hands
+            # over (as Notes and Reminders do); text and links make the task, other items their name.
+            NSExtensionActivationRule: TRUEPREDICATE
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
           NSAllowsLocalNetworking: true
