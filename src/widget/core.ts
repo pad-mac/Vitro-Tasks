@@ -11,6 +11,9 @@
 //              apply rows by version (last write wins), so a row that reaches
 //              the app twice, from here and from the server, lands once.
 import { completionRows } from "../lib/complete";
+import { separateWhen } from "../lib/horizon";
+import { withLocation } from "../lib/markdown";
+import { matchList, parseQuick } from "../lib/quickparse";
 import { computePrefs } from "../lib/views";
 import { buildSnapshot } from "../lib/widgets";
 import { ENTITY_NAMES, colNames, roundInts, withDefaults, type ChangeSet, type EntityName, type List, type Row, type Section, type SyncRequest, type SyncResponse, type Task } from "../shared/schema";
@@ -37,6 +40,8 @@ export interface WidgetState {
   /** Open tasks, and every subtask of them. */
   tasks: (Task & Origin)[];
   settings: Record<string, string>;
+  /** Where a new task outside any list lives (the app's default server); older states lack it. */
+  home?: string;
 }
 
 interface Pulled {
@@ -195,4 +200,66 @@ export function received(stateJson: string, pulledJson: string, changesJson: str
   w.pulled.cursors[server] = res.cursor;
   w.pulled.at = now;
   return JSON.stringify({ pulled: JSON.stringify(w.pulled), changes: JSON.stringify(w.changes) });
+}
+
+/**
+ * A task added from outside the app (the share sheet, Shortcuts): its text read
+ * as in the app's quick add (dates, ^deadline, !priority, #list, at place,
+ * repeats), `notes` as its description (a shared link). It goes into its
+ * list's server, else the app's default one, and is queued like a tick: sent
+ * from here, taken over by the app when it comes forward. Returns the new
+ * changes, or "" when the text holds no title.
+ */
+export function add(stateJson: string, pulledJson: string, changesJson: string, text: string, notes: string, now: number, today: string): string {
+  now = Math.round(now);
+  // Without the app's data yet (it has not run since installing), the task waits for it all the same.
+  let w: Loaded | null = null;
+  try {
+    w = load(stateJson, pulledJson, changesJson);
+  } catch {
+    w = null;
+  }
+  const changes: Change[] = w ? w.changes : (parse<Change[]>(changesJson) ?? []);
+  const p = parseQuick(text, today);
+  if (!p.title) return "";
+  const lists = w ? ([...w.rows.lists.values()] as unknown as (List & Origin)[]) : [];
+  const tasks = w ? ([...w.rows.tasks.values()] as unknown as Task[]) : [];
+  const list = matchList(p.listQuery, lists) as (List & Origin) | null;
+  const patch: Partial<Task> = { title: p.title, notes: notes.trim() };
+  if (p.start_date) patch.start_date = p.start_date;
+  if (p.repeat) patch.repeat = p.repeat;
+  if (p.start_time) patch.start_time = p.start_time;
+  if (p.deadline_date) patch.deadline_date = p.deadline_date;
+  if (p.deadline_time) patch.deadline_time = p.deadline_time;
+  if (p.priority) patch.priority = p.priority;
+  if (p.location) patch.notes = withLocation(patch.notes, p.location);
+  if (list) patch.list_id = list.id;
+  const task = {
+    id: uid(),
+    list_id: null,
+    section_id: null,
+    parent_id: null,
+    notes: "",
+    priority: 0,
+    status: 0,
+    start_date: null,
+    start_time: null,
+    end_date: null,
+    end_time: null,
+    deadline_date: null,
+    deadline_time: null,
+    completed_at: null,
+    position: tasks.reduce((m, t) => Math.max(m, Number(t.position) || 0), 0) + 1,
+    pinned: 0,
+    created_at: now,
+    updated_at: now,
+    deleted: 0,
+    repeat: null,
+    horizon: null,
+    ...separateWhen(patch),
+  } as unknown as Row;
+  const state = w?.state;
+  const origin = list?.origin ?? (state ? (state.home && state.servers.some((s) => s.id === state.home) ? state.home : (state.servers[0]?.id ?? state.home ?? "")) : "");
+  changes.push({ entity: "tasks", row: pick("tasks", task), origin, pushed: false });
+  return JSON.stringify(changes);
 }

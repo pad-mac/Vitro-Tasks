@@ -1587,6 +1587,8 @@ export const useStore = create<State>((set, get) => {
         tasks: tasks.filter((t) => (t.parent_id ? open.has(t.parent_id) : t.status === 0)),
         // Font files stay out: the widgets do not need them, and they are large.
         settings: Object.fromEntries(Object.entries(settings).filter(([k]) => !k.startsWith(FONT_FILE))),
+        // A task added from the share sheet or Shortcuts outside any list goes there.
+        home: homeServer(),
       };
     },
 
