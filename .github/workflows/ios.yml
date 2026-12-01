@@ -28,10 +28,14 @@ jobs:
         with:
           workspaces: src-tauri
           key: ios
-      - name: Widgets compile on their own (fails fast)
+      - name: Widgets, share extension and Shortcuts action compile on their own (fails fast)
         run: |
           xcrun --sdk iphoneos swiftc -typecheck -parse-as-library -swift-version 5 \
             -target arm64-apple-ios17.0 ios/widgets/*.swift ios/shared/*.swift
+          xcrun --sdk iphoneos swiftc -typecheck -parse-as-library -swift-version 5 \
+            -target arm64-apple-ios17.0 ios/share/*.swift ios/widgets/Shared.swift ios/widgets/Live.swift
+          xcrun --sdk iphoneos swiftc -typecheck -parse-as-library -swift-version 5 \
+            -target arm64-apple-ios17.0 ios/intents/*.swift ios/shared/*.swift ios/widgets/Shared.swift ios/widgets/Live.swift
       # Branches only: pictures of the widgets from ios/preview/sample.json (rendered on the Mac).
       - name: Widget previews
         if: startsWith(github.ref, 'refs/heads/ios-')
@@ -71,7 +75,7 @@ jobs:
           fi
           cp "$ipa" out/VitroTasks.ipa
       # The build is unsigned; an ad-hoc signature carries the app group for
-      # the app and its widgets, which SideStore reads to set the group up.
+      # the app, its widgets and its share extension, which SideStore reads to set the group up.
       - name: Entitlements for the app group
         working-directory: out
         run: |
@@ -81,9 +85,16 @@ jobs:
           if [ ! -d "$appex" ]; then
             echo "::error::the widget extension is missing from the app"; ls -R "$app" | head -40; exit 1
           fi
+          share="$app/PlugIns/VitroShare.appex"
+          if [ ! -d "$share" ]; then
+            echo "::error::the share extension is missing from the app"; ls -R "$app/PlugIns" | head -40; exit 1
+          fi
           codesign --force --sign - --entitlements ../ios/widgets.entitlements "$appex"
+          codesign --force --sign - --entitlements ../ios/widgets.entitlements "$share"
           codesign --force --sign - --entitlements ../ios/app.entitlements "$app"
           codesign -d --entitlements - "$appex"
+          codesign -d --entitlements - "$share"
+          plutil -p "$share/Info.plist"
           codesign -d --entitlements - "$app"
           plutil -p "$appex/Info.plist"
           rm VitroTasks.ipa

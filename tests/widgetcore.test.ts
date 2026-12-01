@@ -233,3 +233,27 @@ describe.skipIf(!dbUrl)("widget core against the server", () => {
     expect(row).toEqual({ status: 1, completed_at: NOW + 1, updated_at: NOW + 1 });
   });
 });
+
+describe("a task added from the share sheet or Shortcuts", () => {
+  it("reads its text as the quick add does, files it in its list's server, and queues it", () => {
+    const st = state([task({ position: 41 })], { home: "s1" });
+    const out = JSON.parse(core.add(st, "", "", "Read the paper tomorrow 14:00 #work !high", "[A paper](https://example.org/p)", NOW, TODAY)) as core.Change[];
+    expect(out).toHaveLength(1);
+    const r = out[0].row as unknown as Task;
+    expect([r.title, r.start_date, r.start_time, r.list_id, r.priority, r.notes, r.position]).toEqual(["Read the paper", "2026-11-25", "14:00", "work", 3, "[A paper](https://example.org/p)", 42]);
+    expect([out[0].origin, out[0].pushed, r.status, r.deleted, r.created_at]).toEqual(["s1", false, 0, 0, NOW]);
+    // It shows in the widgets at once, and goes out with the next round trip.
+    expect(rowsOf(snap(st, "", JSON.stringify(out)), "next7")).toContain("Read the paper");
+    const sent = JSON.parse(core.requests(st, "", JSON.stringify(out)))[0];
+    expect(JSON.parse(sent.body).changes.tasks.map((t: Task) => t.title)).toEqual(["Read the paper"]);
+  });
+
+  it("goes into the Inbox on the default server; adds nothing without a title; works before the app's first state", () => {
+    const st = state([], { home: "s1" });
+    const inbox = JSON.parse(core.add(st, "", "", "Call Anna", "", NOW, TODAY)) as core.Change[];
+    expect([(inbox[0].row as unknown as Task).list_id, inbox[0].origin]).toEqual([null, "s1"]);
+    expect(core.add(st, "", "", "  #work  ", "", NOW, TODAY)).toBe("");
+    const early = JSON.parse(core.add("", "", "", "Before the app ran", "", NOW, TODAY)) as core.Change[];
+    expect([(early[0].row as unknown as Task).title, early[0].origin]).toEqual(["Before the app ran", ""]);
+  });
+});

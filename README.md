@@ -102,6 +102,12 @@ Three widgets, added from the home screen's widget gallery after the app has run
 - **Day** (large): today and tomorrow by the hour side by side, or (Edit Widget → Layout) today in two halves, morning and afternoon. All-day entries on top with "+N" for more, a red line at the current time. 08–22 unless something starts earlier or ends later. An entry opens its task in the calendar at that day.
 - **Week** (medium, large): seven columns reaching out to the sides, headed by letter and date on one line ("M 24"), with the day's entries as chips (all day tinted, at a set time with a colour bar, deadlines outlined; titles cut at the edge, without "…") and "+N" for more. The arrows in the top corners page a week back or up to four ahead (back at this week after half an hour, or tap the month name between them); a day opens it in the calendar.
 
+### Share sheet and Shortcuts
+
+- **Share sheet:** "Vitro Tasks" in the share sheet of any app (Safari, Mail, Notes, Files …) opens a small add card over that app, the keyboard up. The shared text, or a page's title, is the title (edit it, or add `tomorrow 14:00`, `^fri`, `!high`, `#list`, `at Place` as in the quick add); a shared link goes into the description, as the page's title linked. The send button adds it and goes back to the app; a tap above the card cancels.
+- **Shortcuts:** the action **Add Task** (Vitro Tasks) asks for the task in the system's prompt over whatever is on screen, or takes the text a shortcut gives it (say the input of a share-sheet shortcut), with an optional description. It is ready as "Add a task in Vitro Tasks" for Siri, and can go on the Action button. It runs without opening the app.
+- Both save as the widgets do: the task is sent to its server at once (its list's, else the default one), shows in the widgets, and lands in the app when it comes forward. The share extension is an app extension with its own App ID, as the widgets are: with a free Apple ID, SideStore asks again what to do with extensions; choose to keep them (one more App ID).
+
 ### Lock screen widgets and controls
 
 Three widgets for the rectangle under the clock (lock screen → Customize → add widgets), drawn in the system's tint like the clock:

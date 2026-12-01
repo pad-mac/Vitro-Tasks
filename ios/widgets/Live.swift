@@ -78,6 +78,21 @@ actor Live {
     await sync()
   }
 
+  /// A task added from outside the app (the share sheet, the Shortcuts action): its text read as in
+  /// the app's quick add, `notes` as its description. Queued like a tick and sent at once; the app
+  /// takes it over when it comes forward. False when the text holds no title.
+  func add(_ text: String, notes: String = "") async -> Bool {
+    let now = Date()
+    guard
+      let changes = call(
+        "add", [Store.read("state.json"), Store.read("pulled.json"), Store.read("changes.json"), text, notes, (now.timeIntervalSince1970 * 1000).rounded(), Day.key(now)])?.toString(),
+      !changes.isEmpty, changes != "undefined"
+    else { return false }
+    Store.write("changes.json", changes)
+    await sync()
+    return true
+  }
+
   private struct Request: Decodable {
     let server: String
     let url: String

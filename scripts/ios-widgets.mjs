@@ -1,8 +1,10 @@
 // Adds the home screen widgets (ios/widgets) to the Xcode project that
 // `tauri ios init` generates: a WidgetKit extension target, embedded in the
-// app, with its sync engine (core.js, from src/widget/core.ts), and the app's
-// launch-link fix (ios/app); then regenerates the project. Run in CI after
-// `tauri ios init --ci`.
+// app, with its sync engine (core.js, from src/widget/core.ts); the share
+// extension (ios/share: "Vitro Tasks" in the share sheet), with the same
+// engine; the Shortcuts action (ios/intents) in the app, which has the engine
+// too; and the app's launch-link fix (ios/app); then regenerates the project.
+// Run in CI after `tauri ios init --ci`.
 //
 // The extension comes in through XcodeGen's `include` (specs are merged
 // additively, so the app target only gains the dependency). Both share the
@@ -78,17 +80,70 @@ targets:
       - sdk: WidgetKit.framework
       - sdk: SwiftUI.framework
       - sdk: AppIntents.framework
+  # The share sheet's "Vitro Tasks": a small add card over the app shared from.
+  VitroShare:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: ../../../ios/share
+      - path: ../../../ios/widgets/Shared.swift
+      - path: ../../../ios/widgets/Live.swift
+      - path: VitroWidgets/core.js
+        buildPhase: resources
+    info:
+      path: VitroShare/Info.plist
+      properties:
+        CFBundleDisplayName: Vitro Tasks
+        CFBundleShortVersionString: "${version}"
+        CFBundleVersion: "${version}"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+          NSAllowsLocalNetworking: true
+    entitlements:
+      path: VitroShare/VitroShare.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.app.vitro.tasks
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.vitro.tasks.share
+        PRODUCT_NAME: VitroShare
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: NO
+        SKIP_INSTALL: YES
+        ENABLE_BITCODE: NO
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"
+    dependencies:
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+      - sdk: UniformTypeIdentifiers.framework
   ${app}:
     sources:
       # Links that start the app reach it (ios/app/LaunchLinks.m).
       - path: ../../../ios/app
       # The controls' intent: iOS runs it in the app, which must have it as well (ios/shared/OpenLink.swift).
       - path: ../../../ios/shared
+      # The Shortcuts action (ios/intents/AddTask.swift), with the widgets' sync engine to save its task.
+      - path: ../../../ios/intents
+      - path: ../../../ios/widgets/Shared.swift
+      - path: ../../../ios/widgets/Live.swift
+      - path: VitroWidgets/core.js
+        buildPhase: resources
     settings:
       base:
         SWIFT_VERSION: "5.0"
     dependencies:
       - target: VitroWidgets
+      - target: VitroShare
       - sdk: WidgetKit.framework
       - sdk: AppIntents.framework
         weak: true
@@ -99,4 +154,4 @@ if (!/^include:/m.test(spec)) writeFileSync(specPath, `${spec.trimEnd()}\ninclud
 else if (!spec.includes("widgets.yml")) throw new Error("project.yml has its own include: add widgets.yml by hand");
 
 execFileSync("xcodegen", ["generate", "--spec", specPath], { cwd: apple, stdio: "inherit" });
-console.log(`widgets: VitroWidgets added to ${app} (${version})`);
+console.log(`widgets: VitroWidgets and VitroShare added to ${app} (${version})`);
