@@ -98,10 +98,39 @@ export function haptic(kind: "light" | "medium" | "selection" | "success" = "med
   if (!isMobile) return;
   // The iOS app keeps its generators ready (no delay on the first tick).
   if (hasNative()) return postNative({ type: "haptic", kind });
-  if (!isTauri()) return;
+  if (!isTauri()) return webHaptic(kind);
   void import("@tauri-apps/plugin-haptics")
     .then((h) => (kind === "selection" ? h.selectionFeedback() : kind === "success" ? h.notificationFeedback("success") : h.impactFeedback(kind)))
     .catch(() => {});
+}
+
+/**
+ * The web version's haptics. Android: the vibration motor. iPhone (Safari has
+ * no vibration): a switch-style checkbox ticks the Taptic Engine when it
+ * toggles (iOS 18 and later), one strength only; a tick needs a recent touch
+ * (taps, drags, a menu entry picked), so one that comes on a timer alone may
+ * stay silent. A success is two ticks.
+ */
+function webHaptic(kind: "light" | "medium" | "selection" | "success") {
+  if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function" && !/iPhone|iPad|iPod/.test(navigator.userAgent)) {
+    navigator.vibrate(kind === "success" ? [12, 60, 12] : kind === "selection" ? 6 : kind === "light" ? 10 : 16);
+    return;
+  }
+  const tick = () => {
+    const label = document.createElement("label");
+    label.setAttribute("aria-hidden", "true");
+    label.dataset.haptic = "";
+    label.style.display = "none";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.setAttribute("switch", "");
+    label.appendChild(input);
+    document.head.appendChild(label);
+    label.click();
+    label.remove();
+  };
+  tick();
+  if (kind === "success") setTimeout(tick, 110);
 }
 
 /**

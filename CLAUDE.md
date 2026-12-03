@@ -60,6 +60,13 @@ The repo is `pad-mac/Vitro-Tasks` (public). Vitro Tasks is Patrick's own task an
 
 ## Technical knowledge to keep
 
+**Web version (PWA, since 0.23.0)**
+- Published to GitHub Pages (`https://pad-mac.github.io/Vitro-Tasks/`) by the `web` job in `build.yml` (`VITRO_BASE=/Vitro-Tasks/`; Pages source must be "GitHub Actions").
+- `vite.config.ts` emits `sw.js` at build: cache-first for the bundle, `ignoreVary: true` (without it cached module scripts don't match and the offline start fails). Not registered under Tauri, in dev, or with `?demo`.
+- The browser database lives in IndexedDB (`vitro` / `files` / `db`), migrated once from localStorage `vitro.db.v1`; written 300 ms after a change and at once on hide/pagehide.
+- Web haptics: iOS 18+ via a hidden `<input type=checkbox switch>` label click (`data-haptic`, ignored by Mobile's click swallow); elsewhere `navigator.vibrate`.
+- The sync server must be https for the web page (mixed content); its CORS is `*`.
+
 **Sync (`SYNC_PROTOCOL = 2`)**
 - The server keeps unknown fields in `extra JSONB`, so new client fields survive an old schema.
 - Rows are last-write-wins by `updated_at`.

@@ -123,6 +123,17 @@ Taps open the app at the right place, also when it was closed.
 
 The widgets sync on their own: the app hands them its data and its sync servers (in the app group only the app and its widgets can read), and with the app closed they pull what changed on the servers, about every half hour or whenever iOS lets them refresh (iOS spaces widget refreshes out by its own budget, so it can be longer). A task ticked in a widget is completed there at once and sent to its server straight away, repeating tasks moving on to their next date as in the app; the app takes it over when it comes forward, and it lands once whichever way it arrives first. Without a connection the tick waits in the widget until the next refresh or until the app comes forward. The widgets run the app's own sync and view code (`src/widget/core.ts`, in JavaScriptCore). The widgets are an app extension with its own App ID. With a free Apple ID, SideStore asks what to do with it: choose "Keep App Extensions (Register App ID for Each Extension)" (one more of the 10 App IDs a week; "Remove" leaves the app without widgets). With a paid developer account it does this without asking.
 
+## Web version (Add to Home Screen)
+
+The same app runs as a web page at **https://pad-mac.github.io/Vitro-Tasks/**, published from `main` with every release. Opened on a phone it takes the phone layout; in Safari, Share → Add to Home Screen puts it on the home screen as "Vitro", where it opens full screen without Safari's bars.
+
+- **Fast and offline:** after the first visit the whole app is kept on the device (a service worker), so it opens from there without waiting for the network, also with no connection; a new release is fetched in the background and used from the next start.
+- **Data:** kept in the browser's own storage on that device (IndexedDB; the page asks the browser to keep it). Its own database, separate from the installed app's: connect it to your sync server under Settings → Sync to share the tasks. The server must be reachable over `https://` (a secure page cannot reach a plain `http://` address).
+- **Haptics:** on iPhone (iOS 18 or later) the same moments tick as in the app (a hold, sliding over the hold menu, a drop), through Safari's switch control, so one strength only. On Android the phone vibrates briefly.
+- **Not in the web version:** the widgets, the controls, the share extension and the Shortcuts action, the global quick add bar of Windows, and iOS's keyboard handling of the app (Safari shows its own bar above the keyboard).
+
+The page is built by the `web` job in `build.yml`. GitHub Pages must be switched on once for the repository: Settings → Pages → Source: **GitHub Actions**.
+
 ## Install
 
 Download `VitroTasks-setup.exe` from the latest entry under **Releases**. `VitroTasks-portable.exe` runs without installing, but only the installed app can update itself. The app uses the WebView2 runtime, which Windows 11 ships with; on Windows 10 the installer fetches it if it is missing.

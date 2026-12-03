@@ -793,6 +793,8 @@ export function useTouchGestures() {
     };
     // A long press must not also count as a tap (opening the task, or closing the menu it just opened).
     const onClick = (e: MouseEvent) => {
+      // The web version's haptic tick (a hidden switch's label, see lib/platform.ts) is no tap.
+      if ((e.target as HTMLElement | null)?.closest?.("[data-haptic]")) return;
       if (Date.now() < swallowClickUntil) {
         e.preventDefault();
         e.stopPropagation();

@@ -158,3 +158,14 @@ createRoot(document.getElementById("root")!).render(
     <Root />
   </StrictMode>,
 );
+
+// The web version (added to the home screen): its files are kept on the phone by a service
+// worker (vite.config.ts), so it starts without waiting for the network; and the browser is
+// asked to keep its data rather than clear it when space runs low. Not in the apps, not in
+// the demo preview.
+if (!isTauri() && import.meta.env.PROD && !new URLSearchParams(location.search).has("demo")) {
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => void navigator.serviceWorker.register("./sw.js").catch(() => {}));
+  }
+  void navigator.storage?.persist?.().catch(() => false);
+}
