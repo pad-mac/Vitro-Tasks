@@ -201,6 +201,8 @@ export interface Group {
   tone?: "overdue";
   /** A list's group: its colour (for the dot before its name). */
   color?: string;
+  /** A module in the list (lib/modules): drawn as the module, holds no tasks. */
+  module?: Section;
 }
 
 /** A task's bucket by its planned date, or by its horizon when it has none. */
@@ -309,6 +311,13 @@ export function groupTasks(
     const rest = make("allday", "All Day", { start_date: D, start_time: null, end_time: null }, (t) => !due(t) && !at(t));
     return [deadlines, timed, rest].filter((g) => g.tasks.length || g.key !== "deadlines");
   }
+  const groups = groupsOf();
+  // A list's modules: in their place among its sections, or (grouped otherwise) above its groups.
+  if (view.kind !== "list" || prefs.group_by === "section") return groups;
+  const modules = data.sections.filter((s) => s.list_id === view.id && s.kind).sort((a, b) => a.position - b.position);
+  return modules.length ? [...modules.map((m) => moduleGroup(m)), ...groups] : groups;
+
+  function groupsOf(): Group[] {
   let groupBy = prefs.group_by;
   if (view.kind === "smart" && view.id === "next7" && groupBy === "date") return dayColumns(make, today, prefs.view_mode === "kanban");
   // Sections only exist inside one concrete list.
@@ -318,13 +327,17 @@ export function groupTasks(
     case "section": {
       const listId = (view as { id: string }).id;
       const sections = data.sections.filter((s) => s.list_id === listId).sort((a, b) => a.position - b.position);
-      const known = new Set(sections.map((s) => s.id));
+      // A module is no place for a task: one in it (from elsewhere) shows under No Section.
+      const known = new Set(sections.filter((s) => !s.kind).map((s) => s.id));
+      // Beside modules alone, the list's tasks are just its tasks.
+      const rest = known.size || !sections.length ? "No Section" : "Tasks";
       const groups = [
-        make("nosection", "No Section", { section_id: null, list_id: listId }, (t) => !t.section_id || !known.has(t.section_id)),
-        ...sections.map((s) => make(s.id, s.name, { section_id: s.id, list_id: listId }, (t) => t.section_id === s.id)),
+        make("nosection", rest, { section_id: null, list_id: listId }, (t) => !t.section_id || !known.has(t.section_id)),
+        ...sections.map((s) => (s.kind ? moduleGroup(s) : make(s.id, s.name, { section_id: s.id, list_id: listId }, (t) => t.section_id === s.id))),
       ];
-      // Hide the catch-all column when sections exist and nothing is in it.
-      return sections.length && !groups[0].tasks.length ? groups.slice(1) : groups;
+      // Hide the catch-all when sections exist and nothing is in it (a board keeps it beside modules alone: a column to add tasks to).
+      const hide = known.size > 0 || (sections.length > 0 && prefs.view_mode !== "kanban");
+      return hide && !groups[0].tasks.length ? groups.slice(1) : groups;
     }
     case "priority":
       return [3, 2, 1, 0].map((p) => make(`p${p}`, PRIORITY_LABELS[p], { priority: p }, (t) => t.priority === p));
@@ -367,6 +380,12 @@ export function groupTasks(
       // Ungrouped: a task dropped in from elsewhere takes on what the view stands for (Today: today).
       return [make("all", "", defaultsForView(view, today), () => true)];
   }
+  }
+}
+
+/** A module as a group of its list's view: no tasks, and nothing a task could be dropped into. */
+function moduleGroup(m: Section): Group {
+  return { key: m.id, label: m.name, tasks: [], patch: {}, module: m };
 }
 
 /**

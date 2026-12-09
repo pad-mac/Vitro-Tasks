@@ -4,6 +4,7 @@ import type { SortBy } from "../shared/schema";
 import { useStore } from "../store";
 import { AddBar, GhostRow, TaskRow, useReorderTarget } from "./tasks";
 import { GroupSelect } from "./Select";
+import { ModuleBlock } from "./Modules";
 import { Icon, InlineInput, MenuItem, Popover } from "./ui";
 
 function GroupBlock({ group, view, sectioned, sort, reorder }: { group: Group; view: ViewRef; sectioned: boolean; sort: SortBy; reorder: boolean }) {
@@ -69,9 +70,9 @@ export function ListView({ view, groups, sectioned, sort }: { view: ViewRef; gro
     <div className="list-view">
       <div className="list-inner">
         {!completedView && !selecting && <AddBar base={defaultsForView(view)} />}
-        {groups.map((g) => (
-          <GroupBlock key={g.key} group={g} view={view} sectioned={sectioned} sort={sort} reorder={!completedView} />
-        ))}
+        {groups.map((g) =>
+          g.module ? <ModuleBlock key={g.key} group={g} layout="wide" /> : <GroupBlock key={g.key} group={g} view={view} sectioned={sectioned} sort={sort} reorder={!completedView} />,
+        )}
         {!total && !groups.some((g) => g.label) && (
           <div className="empty">
                         <p>{completedView ? "Nothing completed yet." : "Nothing here. Type above to add a task."}</p>

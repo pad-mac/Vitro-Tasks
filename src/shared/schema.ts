@@ -16,7 +16,7 @@ export interface Entity {
   cols: Col[];
 }
 
-export type EntityName = "lists" | "sections" | "tasks" | "settings";
+export type EntityName = "lists" | "sections" | "tasks" | "settings" | "duties";
 
 /** Columns every synced row carries. */
 export const SYNC_COLS: Col[] = [
@@ -45,6 +45,10 @@ export const ENTITIES: Entity[] = [
       { name: "list_id", type: "text", def: "''" },
       { name: "name", type: "text", def: "''" },
       { name: "position", type: "real", def: "0" },
+      // '' a section; otherwise a module in the section's place: "rotation" (jobs done in turns, see lib/modules).
+      { name: "kind", type: "text", def: "''" },
+      // A module's own settings as JSON (a rotation: its members).
+      { name: "config", type: "text", def: "''" },
     ],
   },
   {
@@ -83,6 +87,26 @@ export const ENTITIES: Entity[] = [
     // Synced key/value settings (id is the key), e.g. view preferences.
     name: "settings",
     cols: [{ name: "value", type: "text", def: "''" }],
+  },
+  {
+    // The jobs of a rotation module: due every so often, done by its members in turns.
+    name: "duties",
+    cols: [
+      { name: "module_id", type: "text", def: "''" },
+      { name: "title", type: "text", def: "''" },
+      { name: "position", type: "real", def: "0" },
+      { name: "every", type: "int", def: "7" },
+      // "day" | "week" | "month"
+      { name: "unit", type: "text", def: "'day'" },
+      // The member whose turn it is (by name, as in the module's members).
+      { name: "turn", type: "text", def: "''" },
+      // When it is due next (YYYY-MM-DD); null: not planned yet.
+      { name: "due", type: "text" },
+      { name: "last_done", type: "text" },
+      { name: "last_by", type: "text" },
+      // What the last "done" replaced (JSON), so it can be taken back on any device.
+      { name: "undo", type: "text" },
+    ],
   },
 ];
 
@@ -164,21 +188,27 @@ export function sqliteDdl(): string[] {
   return out;
 }
 
-/** Statements that create the Postgres schema on the sync server. */
-export function postgresDdl(): string[] {
-  const out: string[] = ["CREATE SEQUENCE IF NOT EXISTS vitro_seq"];
+/**
+ * Statements that create the Postgres schema on the sync server. Without a
+ * schema name: the tables from before accounts (the public schema, the main
+ * space); with one: a space's own tables (one sequence, public.vitro_seq, numbers them all).
+ */
+export function postgresDdl(schema?: string): string[] {
+  const out: string[] = ["CREATE SEQUENCE IF NOT EXISTS public.vitro_seq"];
+  const q = schema && schema !== "public" ? `${schema}.` : "";
+  if (q) out.push(`CREATE SCHEMA IF NOT EXISTS ${schema}`);
   for (const e of ENTITIES) {
     const cols = [...e.cols, ...SYNC_COLS];
     out.push(
-      `CREATE TABLE IF NOT EXISTS ${e.name} (id TEXT PRIMARY KEY, ${cols
+      `CREATE TABLE IF NOT EXISTS ${q}${e.name} (id TEXT PRIMARY KEY, ${cols
         .map((c) => colDdl(c, PG_TYPES))
         .join(", ")}, seq BIGINT NOT NULL DEFAULT 0)`,
     );
     // Later versions add columns here without a migration framework.
-    for (const c of cols) out.push(`ALTER TABLE ${e.name} ADD COLUMN IF NOT EXISTS ${colDdl(c, PG_TYPES)}`);
+    for (const c of cols) out.push(`ALTER TABLE ${q}${e.name} ADD COLUMN IF NOT EXISTS ${colDdl(c, PG_TYPES)}`);
     // Fields this server has no column for (from a newer app): kept as they are, so they sync anyway.
-    out.push(`ALTER TABLE ${e.name} ADD COLUMN IF NOT EXISTS extra JSONB NOT NULL DEFAULT '{}'`);
-    out.push(`CREATE INDEX IF NOT EXISTS ${e.name}_seq ON ${e.name} (seq)`);
+    out.push(`ALTER TABLE ${q}${e.name} ADD COLUMN IF NOT EXISTS extra JSONB NOT NULL DEFAULT '{}'`);
+    out.push(`CREATE INDEX IF NOT EXISTS ${e.name}_seq ON ${q}${e.name} (seq)`);
   }
   return out;
 }
@@ -216,6 +246,10 @@ export interface Section extends SyncMeta {
   list_id: string;
   name: string;
   position: number;
+  /** '' (or missing, from an older app or server): a section; "rotation": a module (lib/modules). */
+  kind?: SectionKind;
+  /** A module's settings (JSON). */
+  config?: string;
 }
 
 export interface Task extends SyncMeta {
@@ -248,6 +282,24 @@ export interface Setting extends SyncMeta {
   value: string;
 }
 
+/** A section, or a module in a section's place (`kind`). */
+export type SectionKind = "" | "rotation";
+
+export type DutyUnit = "day" | "week" | "month";
+
+export interface Duty extends SyncMeta {
+  module_id: string;
+  title: string;
+  position: number;
+  every: number;
+  unit: DutyUnit;
+  turn: string;
+  due: string | null;
+  last_done: string | null;
+  last_by: string | null;
+  undo: string | null;
+}
+
 export type Row = Record<string, string | number | null>;
 export type ChangeSet = Partial<Record<EntityName, Row[]>>;
 
@@ -260,13 +312,18 @@ export interface SyncResponse {
   cursor: number;
   changes: ChangeSet;
   /** From protocol 2 on: what the server can do, and (from 0.14.1) its version. Older servers send nothing here. */
-  server?: { protocol: number; version?: string };
+  server?: { protocol: number; version?: string; accounts?: boolean };
 }
 
 /**
  * Sync protocol of this version. 2: the server keeps fields it has no column
  * for and returns them, and a field missing from a row leaves the stored
  * value as it is (both ways), so new fields sync without updating the server
- * and an older app does not clear what a newer one set.
+ * and an older app does not clear what a newer one set. 3: accounts and
+ * spaces, and the duties of rotation modules (an older server would drop them:
+ * they are only sent to a server that said it is 3 or newer).
  */
-export const SYNC_PROTOCOL = 2;
+export const SYNC_PROTOCOL = 3;
+
+/** Entities a server only keeps from this protocol on (sent only to such a server). */
+export const ENTITY_SINCE: Partial<Record<EntityName, number>> = { duties: 3 };

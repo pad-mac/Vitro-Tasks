@@ -95,7 +95,7 @@ export function SelectBar({ view }: { view: ViewRef }) {
   const place = (patch: Partial<Task>) => {
     for (const t of chosen) if (!t.parent_id) void update(t.id, patch);
   };
-  const listSections = view.kind === "list" ? sections.filter((s) => s.list_id === view.id).sort((a, b) => a.position - b.position) : [];
+  const listSections = view.kind === "list" ? sections.filter((s) => s.list_id === view.id && !s.kind).sort((a, b) => a.position - b.position) : [];
   const done = () => setSelecting(null);
   const today = todayKey();
   return (

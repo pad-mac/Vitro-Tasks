@@ -222,7 +222,7 @@ function TaskEditor({ task, variant, full }: { task: Task; variant: "pane" | "po
   const bodyRef = useRef<HTMLDivElement>(null);
   useEditorScroll(bodyRef);
 
-  const listSections = sections.filter((s) => s.list_id === task.list_id).sort((a, b) => a.position - b.position);
+  const listSections = sections.filter((s) => s.list_id === task.list_id && !s.kind).sort((a, b) => a.position - b.position);
   const section = listSections.find((s) => s.id === task.section_id);
   const subs = subtasksOf(tasks, task.id);
   const parent = task.parent_id ? tasks.find((t) => t.id === task.parent_id) : null;

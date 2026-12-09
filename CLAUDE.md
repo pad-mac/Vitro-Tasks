@@ -67,16 +67,28 @@ The repo is `pad-mac/Vitro-Tasks` (public). Vitro Tasks is Patrick's own task an
 - Web haptics: iOS 18+ via a hidden `<input type=checkbox switch>` label click (`data-haptic`, ignored by Mobile's click swallow); elsewhere `navigator.vibrate`.
 - The sync server must be https for the web page (mixed content); its CORS is `*`.
 
-**Sync (`SYNC_PROTOCOL = 2`)**
+**Sync (`SYNC_PROTOCOL = 3`, since 0.24.0)**
 - The server keeps unknown fields in `extra JSONB`, so new client fields survive an old schema.
+- A new **entity** is different: an old server has no table for it. `ENTITY_SINCE` (schema.ts) names the protocol that first keeps it (`duties: 3`); the client stores each server's protocol (meta `sync_protocol:<id>`), holds such rows back (still dirty) until the server speaks it, then sends them at once.
 - Rows are last-write-wins by `updated_at`.
 - A field missing from a row keeps its current value, on the server and in the client's `applyRemote`.
 - The response carries `server: {protocol, version}`. The client flags old servers, and Settings shows "server X" and a warning.
 
+**Accounts and spaces (since 0.24.0)** (`server/src/accounts.ts`, client `src/db/account.ts`, `components/Accounts.tsx`)
+- Tables `vitro_users`, `vitro_spaces`, `vitro_members` (owner/member), `vitro_devices` (a key per signed-in device, stored as sha256), `vitro_invites` (admin only, one use, 7 days). Passwords: scrypt.
+- Schema per space: the original public tables are the `main` space and stay untouched; every other space is a Postgres schema `space_<18 hex>` with the same tables. One global sequence `public.vitro_seq` numbers changes across all of them. Sync runs under advisory lock 727274, account changes under 727275.
+- `VITRO_TOKEN` still syncs `main` via `POST /v1/sync` and can set up the first account (admin) only while no user exists. Spaces sync at `POST /v1/spaces/<id>/sync` with a device key.
+- In the client every space is a `SyncServer` entry (`space`, `account`, `gone` once the user left it). The widget core builds the same URL (`syncUrl`), so the Swift side needed no change. Signing in with the token entry converts it into the `main` entry with the same id (keeps its rows' origin and cursor: nothing resyncs). On a device with nothing set up, the user's first own space takes the local rows.
+
+**Modules (since 0.24.0)** (`lib/modules.ts`, `components/Modules.tsx`)
+- A module is a `sections` row with `kind` (`"rotation"`) and `config` (JSON, `{members}`); views give it a group with `module` set and no tasks (`moduleGroup` in views.ts). Section pickers filter `!s.kind`; the timeline and the board's floating list leave modules out.
+- The rotation's jobs are the `duties` entity (`module_id`, `every`, `unit`, `turn`, `due`, `last_done`, `last_by`, `undo` = JSON of the state before the last done, so it can be taken back on any device). Done: due = done day + interval, turn = member after whoever did it.
+- Deleting a module or its list deletes its duties; moving a list to another server/space copies the duties with new ids (like tasks).
+
 **Server auto-update**
 - Every release publishes `ghcr.io/pad-mac/vitro-sync:latest` and `:<version>` (amd64 + arm64).
 - The compose file runs it with watchtower (`nickfedor/watchtower`, label-enabled, polling every 900 s).
-- `/v1/health` returns `{ok, version}`.
+- `/v1/health` returns `{ok, version, protocol, accounts}`.
 - Don't build workarounds for old servers. Servers update themselves.
 
 **Database**

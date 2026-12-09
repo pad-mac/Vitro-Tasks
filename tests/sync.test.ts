@@ -20,7 +20,7 @@ describe.skipIf(!url)("sync", () => {
 
   beforeAll(async () => {
     pool = new pg.Pool({ connectionString: url });
-    await pool.query("DROP TABLE IF EXISTS lists, sections, tasks, settings; DROP SEQUENCE IF EXISTS vitro_seq");
+    await pool.query("DROP TABLE IF EXISTS lists, sections, tasks, settings, duties; DROP SEQUENCE IF EXISTS vitro_seq");
     await migrate(pool);
     await migrate(pool); // must be repeatable
     server = createServer(pool, TOKEN);
@@ -125,7 +125,7 @@ describe.skipIf(!url)("sync", () => {
       fetch(`${cfg.url}/v1/sync`, { method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" }, body: JSON.stringify(body) });
     const res = await post({ since: 0, changes: { tasks: [{ id: "x", updated_at: 1, title: "kept", "title; DROP TABLE tasks": 1, later_field: "y" }] } });
     expect(res.status).toBe(200);
-    expect((await res.json()).server).toEqual({ protocol: 2, version: "dev" });
+    expect((await res.json()).server).toEqual({ protocol: 3, version: "dev", accounts: true });
     const row = (await pool.query("SELECT title, extra FROM tasks WHERE id = 'x'")).rows[0];
     expect(row.title).toBe("kept");
     expect(row.extra).toEqual({ "title; DROP TABLE tasks": 1, later_field: "y" });

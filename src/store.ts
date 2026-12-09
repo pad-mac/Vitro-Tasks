@@ -1,7 +1,8 @@
 import { create } from "zustand";
 import { openDb, type Db } from "./db/driver";
 import { adoptRows, assignOrigin, getMeta, loadAll, loadDeletedTasks, migrate, purgeOrigin, purgeTask, put, remove, setMeta, uid, type AdoptedChange } from "./db/repo";
-import { getDefaultServer, getServers, hostName, resetServer, setDefaultServer, setServers, OutdatedServerError, syncOnce, type SyncServer } from "./db/sync";
+import { cleanUrl, getDefaultServer, getServers, hostName, resetServer, setDefaultServer, setServers, OutdatedServerError, syncOnce, type SyncServer } from "./db/sync";
+import { AccountError, call as accountCall, signIn as accountSignIn, type AccountMe, type SignIn } from "./db/account";
 import {
   announceChange,
   appVersion,
@@ -34,7 +35,9 @@ import {
   type ViewRef,
   type VisibilityKey,
 } from "./lib/views";
-import type { EntityName, List, Row, Section, Setting, SortBy, Task } from "./shared/schema";
+import type { Duty, EntityName, List, Row, Section, SectionKind, Setting, SortBy, Task } from "./shared/schema";
+import { doneBy, rotationConfig, undoDone } from "./lib/modules";
+import { todayKey } from "./lib/dates";
 import type { WidgetState } from "./widget/core";
 
 /**
@@ -223,6 +226,8 @@ interface State {
   lists: List[];
   sections: Section[];
   tasks: Task[];
+  /** The jobs of rotation modules (lib/modules). */
+  duties: Duty[];
   settings: Record<string, string>;
   view: ViewRef;
   /** The task view to return to from the calendar. */
@@ -319,6 +324,8 @@ interface State {
   defaultServer: string;
   /** Each server's state; `sync` sums them up. */
   serverSync: Record<string, SyncState>;
+  /** What each signed-in account's server said last (by accountKey). */
+  accounts: Record<string, { me?: AccountMe; error?: string }>;
   sync: SyncState;
 
   init(): Promise<void>;
@@ -413,14 +420,42 @@ interface State {
   updateList(id: string, patch: Partial<List>): Promise<void>;
   deleteList(id: string): Promise<void>;
 
-  addSection(listId: string, name: string): Promise<Section>;
+  /** A section, or a module (`kind`) with its settings (`config`), at the end of the list's sections. */
+  addSection(listId: string, name: string, kind?: SectionKind, config?: string): Promise<Section>;
   updateSection(id: string, patch: Partial<Section>): Promise<void>;
+  /** A module goes with its jobs; a section's tasks stay in the list. */
   deleteSection(id: string): Promise<void>;
+  /** A list's sections and modules in this order. */
+  reorderSections(listId: string, ids: string[]): Promise<void>;
+
+  /** The module whose setup is open (null: none). */
+  moduleSetup: string | null;
+  openModuleSetup(id: string | null): void;
+  /** A rotation's setup in one step: its name, members and jobs (jobs left out are deleted). */
+  saveRotation(moduleId: string, setup: { name: string; members: string[]; duties: Partial<Duty>[] }): Promise<void>;
+  updateDuty(id: string, patch: Partial<Duty>): Promise<void>;
+  /** Done today by `by`: due a full interval from today, and the next member's turn. */
+  markDuty(id: string, by: string): Promise<void>;
+  /** Takes the last "done" back. */
+  undoDuty(id: string): Promise<void>;
 
   prefs(view: ViewRef): ViewPrefs;
   setPrefs(view: ViewRef, patch: Partial<ViewPrefs>): Promise<void>;
 
   addServer(s: { name: string; url: string; token: string }): Promise<void>;
+  /**
+   * Signs in (or registers with a code, or sets up a server's first account with
+   * its token): each space becomes an entry in `servers`. A server entry with the
+   * server's token (`legacyId`) becomes the entry of the main space, keeping its
+   * lists and its place in the sync.
+   */
+  signIn(s: SignIn): Promise<void>;
+  /** Asks every signed-in account's server what changed (new spaces, names, members). */
+  refreshAccounts(): Promise<void>;
+  /** An account change on its server (`path`, e.g. /v1/spaces); returns the server's answer. */
+  accountAction<T = unknown>(key: string, path: string, body?: unknown): Promise<T>;
+  /** Signs this device out of an account: its spaces' lists leave the device (they stay on the server), or stay here if nothing else is set up. */
+  signOut(key: string): Promise<void>;
   updateServer(id: string, patch: Partial<Omit<SyncServer, "id">>): Promise<void>;
   /** The only server: its tasks stay on this device. One of several: its lists leave this device (they stay on the server). */
   removeServer(id: string): Promise<void>;
@@ -450,7 +485,22 @@ export interface ImportResult {
 let db: Db;
 let syncTimer: ReturnType<typeof setTimeout> | undefined;
 let syncing = false;
+let accountsAsked = 0;
+
+/** One account: a user on a server. */
+export const accountKey = (url: string, username: string) => `${cleanUrl(url)}|${username}`;
+export const accountOf = (s: SyncServer) => (s.account ? accountKey(s.url, s.account) : null);
 let foundUpdate: FoundUpdate | null = null;
+
+/** A JSON object stored in a field (anything else: an empty one). */
+function safeJson(text: string | undefined): Record<string, unknown> {
+  try {
+    const v = JSON.parse(text || "{}") as unknown;
+    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
 
 const nextPos = (rows: { position: number }[]) => rows.reduce((m, r) => Math.max(m, r.position), 0) + 1;
 
@@ -484,6 +534,10 @@ export const useStore = create<State>((set, get) => {
     const listOrigin = (id: unknown) => (typeof id === "string" ? get().lists.find((l) => l.id === id)?.origin : undefined);
     if (name === "lists") return listOrigin(row.parent_id) ?? homeServer();
     if (name === "sections") return listOrigin(row.list_id) ?? homeServer();
+    if (name === "duties") {
+      const mod = get().sections.find((x) => x.id === row.module_id);
+      return mod?.origin ?? listOrigin(mod?.list_id) ?? homeServer();
+    }
     if (name === "tasks")
       return listOrigin(row.list_id) ?? (typeof row.parent_id === "string" ? get().tasks.find((t) => t.id === row.parent_id)?.origin : undefined) ?? homeServer();
     return homeServer();
@@ -511,7 +565,7 @@ export const useStore = create<State>((set, get) => {
    */
   async function writeImport(data: Partial<Record<EntityName, Row[]>>, mode: "missing" | "newer"): Promise<ImportResult> {
     const res: ImportResult = { lists: 0, sections: 0, tasks: 0, skipped: 0 };
-    for (const name of ["lists", "sections", "tasks", "settings"] as EntityName[]) {
+    for (const name of ["lists", "sections", "tasks", "settings", "duties"] as EntityName[]) {
       for (const row of data[name] ?? []) {
         const local = await db.all<{ updated_at: number; deleted: number }>(`SELECT updated_at, deleted FROM ${name} WHERE id = $1`, [row.id as string]);
         const have = local.length > 0 && local[0].deleted === 0;
@@ -521,7 +575,7 @@ export const useStore = create<State>((set, get) => {
         }
         // New rows land on the default server; replaced ones keep theirs.
         await put(db, name, { ...row, deleted: 0, origin: homeServer() });
-        if (name !== "settings") res[name]++;
+        if (name === "lists" || name === "sections" || name === "tasks") res[name]++;
       }
     }
     await get().reload();
@@ -552,7 +606,7 @@ export const useStore = create<State>((set, get) => {
 
   /** Returns the list's new id. */
   async function moveListTree(listId: string, to: string, parentId: string | null): Promise<string> {
-    const { lists, sections, tasks, view } = get();
+    const { lists, sections, tasks, duties, view } = get();
     const ids = listWithDescendants(lists, listId);
     const listMap = new Map(ids.map((x) => [x, uid()]));
     const secs = sections.filter((x) => ids.includes(x.list_id));
@@ -563,6 +617,9 @@ export const useStore = create<State>((set, get) => {
       .filter((l) => ids.includes(l.id))
       .map((l) => ({ ...l, id: listMap.get(l.id)!, origin: to, parent_id: l.id === listId ? parentId : (listMap.get(l.parent_id ?? "") ?? l.parent_id) }));
     const newSecs = secs.map((x) => ({ ...x, id: secMap.get(x.id)!, origin: to, list_id: listMap.get(x.list_id)! }));
+    // A module's jobs go with it.
+    const jobs = duties.filter((d) => secMap.has(d.module_id));
+    const newJobs = jobs.map((d) => ({ ...d, id: uid(), origin: to, module_id: secMap.get(d.module_id)! }));
     const newTasks = ts.map((t) => ({
       ...t,
       id: taskMap.get(t.id)!,
@@ -576,12 +633,15 @@ export const useStore = create<State>((set, get) => {
       lists: [...lists.filter((l) => !listMap.has(l.id)), ...newLists],
       sections: [...sections.filter((x) => !secMap.has(x.id)), ...newSecs],
       tasks: [...tasks.filter((t) => !taskMap.has(t.id)), ...newTasks],
+      duties: [...duties.filter((d) => !secMap.has(d.module_id)), ...newJobs],
       view: view.kind === "list" && listMap.has(view.id) ? { kind: "list", id: listMap.get(view.id)! } : view,
       selectedId: sel && taskMap.has(sel) ? taskMap.get(sel)! : sel,
     });
     for (const l of newLists) await put(db, "lists", l as unknown as Row);
     for (const x of newSecs) await put(db, "sections", x as unknown as Row);
     for (const t of newTasks) await put(db, "tasks", t as unknown as Row);
+    for (const d of newJobs) await put(db, "duties", d as unknown as Row);
+    for (const d of jobs) await remove(db, "duties", d.id);
     for (const x of taskMap.keys()) await remove(db, "tasks", x);
     for (const x of secMap.keys()) await remove(db, "sections", x);
     for (const x of listMap.keys()) await remove(db, "lists", x);
@@ -613,9 +673,15 @@ export const useStore = create<State>((set, get) => {
       mark({ status: "idle", last: Date.now(), outdated: r.outdated, version: r.serverVersion });
       return r.pulled;
     } catch (e) {
+      const text = e instanceof Error ? e.message : String(e);
       mark({
         status: "error",
-        message: e instanceof Error ? e.message : String(e),
+        message:
+          server.account && /answered 401/.test(text)
+            ? "This device was signed out: sign in again (Settings → Sync)."
+            : server.account && /answered 403/.test(text)
+              ? "Not a member of this space any more."
+              : text,
         last: get().serverSync[server.id]?.last,
         outdated: e instanceof OutdatedServerError,
       });
@@ -625,7 +691,7 @@ export const useStore = create<State>((set, get) => {
 
   /** All servers in one state, for the title bar's button. */
   function sumUp(): SyncState {
-    const on = get().servers.filter((x) => x.enabled);
+    const on = get().servers.filter((x) => x.enabled && !x.gone);
     if (!on.length) return { status: "off" };
     const states = on.map((x) => get().serverSync[x.id] ?? { status: "idle" as const });
     const failed = on.filter((x) => get().serverSync[x.id]?.status === "error");
@@ -641,6 +707,55 @@ export const useStore = create<State>((set, get) => {
     set({ servers });
   }
 
+  /**
+   * The spaces an account's server lists, as entries: known ones get the new
+   * token and name, new ones are added (enabled), and the main space takes over
+   * an entry that synced it with the server's token (same id: same lists, same
+   * sync position). Spaces the user left stay as entries, marked `gone`, with
+   * their lists, until removed. On a device with nothing set up yet, the user's
+   * first own space takes the lists already here.
+   */
+  async function applyAccount(url: string, token: string, me: AccountMe, legacyId?: string) {
+    const base = cleanUrl(url);
+    const user = me.user.username;
+    const servers = [...get().servers];
+    const fresh = servers.length === 0;
+    const added: string[] = [];
+    for (const sp of me.spaces) {
+      let i = servers.findIndex((x) => cleanUrl(x.url) === base && x.space === sp.id && x.account === user);
+      if (i < 0 && sp.id === "main") i = servers.findIndex((x) => (legacyId ? x.id === legacyId : cleanUrl(x.url) === base && !x.space && !x.account));
+      if (i >= 0) servers[i] = { ...servers[i], url: base, token, space: sp.id, account: user, name: sp.name, gone: false };
+      else {
+        const id = uid();
+        servers.push({ id, name: sp.name, url: base, token, enabled: true, space: sp.id, account: user });
+        added.push(id);
+      }
+    }
+    const ids = new Set(me.spaces.map((x) => x.id));
+    for (let i = 0; i < servers.length; i++) {
+      const x = servers[i];
+      if (cleanUrl(x.url) === base && x.account === user && x.space && !ids.has(x.space)) servers[i] = { ...x, gone: true };
+      // The same account elsewhere in the list: the new token for all of it.
+      else if (cleanUrl(x.url) === base && x.account === user) servers[i] = { ...x, token };
+    }
+    for (const id of added) await resetServer(db, id);
+    if (fresh) {
+      const own = me.spaces.find((x) => x.role === "owner") ?? me.spaces[0];
+      const home = servers.find((x) => x.space === own?.id && x.account === user);
+      if (home) {
+        await assignOrigin(db, "", home.id);
+        await setDefaultServer(db, home.id);
+        set({ defaultServer: home.id });
+      }
+    } else if (!servers.some((x) => x.id === get().defaultServer)) {
+      await setDefaultServer(db, servers[0]?.id ?? "");
+      set({ defaultServer: servers[0]?.id ?? "" });
+    }
+    await storeServers(servers);
+    set({ accounts: { ...get().accounts, [accountKey(base, user)]: { me } } });
+    if (added.length || fresh) await get().reload();
+  }
+
   function replace<T extends { id: string }>(rows: T[], row: T): T[] {
     return rows.some((r) => r.id === row.id) ? rows.map((r) => (r.id === row.id ? row : r)) : [...rows, row];
   }
@@ -651,6 +766,8 @@ export const useStore = create<State>((set, get) => {
     lists: [],
     sections: [],
     tasks: [],
+    duties: [],
+    moduleSetup: null,
     settings: {},
     view: { kind: "smart", id: "today" },
     lastTaskView: { kind: "smart", id: "today" },
@@ -708,6 +825,7 @@ export const useStore = create<State>((set, get) => {
     servers: [],
     defaultServer: "",
     serverSync: {},
+    accounts: {},
     sync: { status: "off" },
 
     async init() {
@@ -761,13 +879,14 @@ export const useStore = create<State>((set, get) => {
     },
 
     async exportCsv() {
-      const [lists, sections, tasks, settings] = await Promise.all([
+      const [lists, sections, tasks, settings, duties] = await Promise.all([
         loadAll<Row>(db, "lists"),
         loadAll<Row>(db, "sections"),
         loadAll<Row>(db, "tasks"),
         loadAll<Row>(db, "settings"),
+        loadAll<Row>(db, "duties"),
       ]);
-      return writeVitroCsv({ lists, sections, tasks, settings });
+      return writeVitroCsv({ lists, sections, tasks, settings, duties });
     },
 
     async importCsv(text) {
@@ -792,13 +911,14 @@ export const useStore = create<State>((set, get) => {
     },
 
     async reload() {
-      const [allLists, allSections, allTasks, settingRows, servers, defaultServer] = await Promise.all([
+      const [allLists, allSections, allTasks, settingRows, servers, defaultServer, allDuties] = await Promise.all([
         loadAll<List>(db, "lists"),
         loadAll<Section>(db, "sections"),
         loadAll<Task>(db, "tasks"),
         loadAll<Setting>(db, "settings"),
         getServers(db),
         getDefaultServer(db),
+        loadAll<Duty>(db, "duties"),
       ]);
       const settings: Record<string, string> = {};
       for (const s of settingRows) settings[s.id] = s.value;
@@ -808,7 +928,8 @@ export const useStore = create<State>((set, get) => {
       const lists = shown(allLists);
       const sections = shown(allSections);
       const tasks = shown(allTasks);
-      set({ lists, sections, tasks, settings, servers, defaultServer });
+      const duties = shown(allDuties);
+      set({ lists, sections, tasks, duties, settings, servers, defaultServer });
       const { view, selectedId } = get();
       if (view.kind === "list" && !lists.some((l) => l.id === view.id)) set({ view: { kind: "smart", id: "today" } });
       if (selectedId && !tasks.some((t) => t.id === selectedId)) set({ selectedId: null });
@@ -1388,22 +1509,25 @@ export const useStore = create<State>((set, get) => {
       const ids = listWithDescendants(get().lists, id);
       const taskIds = get().tasks.filter((t) => t.list_id && ids.includes(t.list_id)).map((t) => t.id);
       const sectionIds = get().sections.filter((s) => ids.includes(s.list_id)).map((s) => s.id);
+      const dutyIds = get().duties.filter((d) => sectionIds.includes(d.module_id)).map((d) => d.id);
       const view = get().view;
       set({
         lists: get().lists.filter((l) => !ids.includes(l.id)),
         sections: get().sections.filter((s) => !sectionIds.includes(s.id)),
         tasks: get().tasks.filter((t) => !taskIds.includes(t.id)),
+        duties: get().duties.filter((d) => !dutyIds.includes(d.id)),
         view: view.kind === "list" && ids.includes(view.id) ? { kind: "smart", id: "today" } : view,
         selectedId: null,
       });
       for (const x of taskIds) await remove(db, "tasks", x);
+      for (const x of dutyIds) await remove(db, "duties", x);
       for (const x of sectionIds) await remove(db, "sections", x);
       for (const x of ids) await remove(db, "lists", x);
       void announceChange();
       scheduleSync();
     },
 
-    async addSection(listId, name) {
+    async addSection(listId, name, kind, config) {
       const now = Date.now();
       const section: Section = {
         id: uid(),
@@ -1412,6 +1536,7 @@ export const useStore = create<State>((set, get) => {
         position: nextPos(get().sections),
         updated_at: now,
         deleted: 0,
+        ...(kind ? { kind, config: config ?? "" } : {}),
       };
       const saved = await save("sections", section);
       set({ sections: [...get().sections, saved] });
@@ -1428,10 +1553,101 @@ export const useStore = create<State>((set, get) => {
     async deleteSection(id) {
       // Tasks stay in the list and fall back to "No Section".
       for (const t of get().tasks.filter((x) => x.section_id === id)) await get().updateTask(t.id, { section_id: null });
-      set({ sections: get().sections.filter((s) => s.id !== id) });
+      // A module's jobs go with it.
+      const jobs = get().duties.filter((d) => d.module_id === id).map((d) => d.id);
+      set({ sections: get().sections.filter((s) => s.id !== id), duties: get().duties.filter((d) => d.module_id !== id) });
+      for (const x of jobs) await remove(db, "duties", x);
       await remove(db, "sections", id);
       void announceChange();
       scheduleSync();
+    },
+
+    async reorderSections(listId, ids) {
+      const own = get().sections.filter((s) => s.list_id === listId);
+      const order = ids.map((id) => own.find((s) => s.id === id)).filter((s): s is Section => !!s);
+      for (const s of own) if (!order.includes(s)) order.push(s);
+      // The positions they had, handed out again in the new order (only those that change are saved).
+      const slots = own.map((s) => s.position).sort((a, b) => a - b);
+      let sections = get().sections;
+      const changed: Section[] = [];
+      order.forEach((s, i) => {
+        if (s.position === slots[i]) return;
+        const next = { ...s, position: slots[i] };
+        sections = replace(sections, next);
+        changed.push(next);
+      });
+      if (!changed.length) return;
+      set({ sections });
+      for (const x of changed) stamp(x, (await save("sections", x)).updated_at);
+    },
+
+    openModuleSetup(id) {
+      set({ moduleSetup: id });
+    },
+
+    async saveRotation(moduleId, setup) {
+      const mod = get().sections.find((s) => s.id === moduleId);
+      if (!mod) return;
+      const config = JSON.stringify({ ...safeJson(mod.config), members: setup.members });
+      const name = setup.name.trim() || mod.name;
+      if (name !== mod.name || config !== (mod.config ?? "")) await get().updateSection(moduleId, { name, config });
+      const now = Date.now();
+      const before = get().duties.filter((d) => d.module_id === moduleId);
+      const keep = new Set(setup.duties.map((d) => d.id).filter(Boolean));
+      const rows: Duty[] = [];
+      setup.duties.forEach((d, i) => {
+        const cur = before.find((x) => x.id === d.id);
+        const base: Duty = cur ?? {
+          id: uid(),
+          module_id: moduleId,
+          title: "",
+          position: 0,
+          every: 7,
+          unit: "day",
+          turn: "",
+          due: null,
+          last_done: null,
+          last_by: null,
+          undo: null,
+          updated_at: now,
+          deleted: 0,
+        };
+        const next: Duty = { ...base, ...d, id: base.id, module_id: moduleId, position: i + 1 };
+        // Only what changed is saved (and synced).
+        const same = cur && (Object.keys(next) as (keyof Duty)[]).every((k) => k === "updated_at" || k === "origin" || next[k] === cur[k]);
+        if (!same) rows.push(next);
+      });
+      const gone = before.filter((d) => !keep.has(d.id)).map((d) => d.id);
+      let duties = get().duties.filter((d) => !gone.includes(d.id));
+      for (const r of rows) duties = replace(duties, r);
+      set({ duties });
+      for (const r of rows) stamp(r, (await save("duties", r)).updated_at);
+      for (const x of gone) await remove(db, "duties", x);
+      if (gone.length) {
+        void announceChange();
+        scheduleSync();
+      }
+    },
+
+    async updateDuty(id, patch) {
+      const cur = get().duties.find((d) => d.id === id);
+      if (!cur) return;
+      const next = { ...cur, ...patch };
+      set({ duties: replace(get().duties, next) });
+      stamp(next, (await save("duties", next)).updated_at);
+    },
+
+    async markDuty(id, by) {
+      const cur = get().duties.find((d) => d.id === id);
+      const mod = cur && get().sections.find((s) => s.id === cur.module_id);
+      if (!cur || !mod) return;
+      await get().updateDuty(id, doneBy(cur, by, rotationConfig(mod).members, todayKey()));
+    },
+
+    async undoDuty(id) {
+      const cur = get().duties.find((d) => d.id === id);
+      const back = cur && undoDone(cur);
+      if (back) await get().updateDuty(id, back);
     },
 
     prefs(view) {
@@ -1505,6 +1721,60 @@ export const useStore = create<State>((set, get) => {
       await get().syncNow();
     },
 
+    async signIn(s) {
+      const legacy = s.mode === "setup" ? get().servers.find((x) => cleanUrl(x.url) === cleanUrl(s.url) && !x.account && x.token === s.token) : undefined;
+      const r = await accountSignIn(s);
+      await applyAccount(s.url, r.token, r.me, legacy?.id);
+      await get().syncNow();
+    },
+
+    async refreshAccounts() {
+      const seen = new Set<string>();
+      for (const x of get().servers) {
+        const key = accountOf(x);
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        try {
+          const me = await accountCall<AccountMe>(x.url, "/v1/me", { token: x.token });
+          await applyAccount(x.url, x.token, me);
+        } catch (e) {
+          set({ accounts: { ...get().accounts, [key]: { ...get().accounts[key], error: e instanceof AccountError && e.status === 401 ? "signed-out" : e instanceof Error ? e.message : String(e) } } });
+        }
+      }
+    },
+
+    async accountAction<T>(key: string, path: string, body?: unknown): Promise<T> {
+      const x = get().servers.find((s) => accountOf(s) === key);
+      if (!x) throw new Error("not signed in");
+      const r = await accountCall<{ me?: AccountMe } & Record<string, unknown>>(x.url, path, { token: x.token, body: body ?? {} });
+      if (r.me) await applyAccount(x.url, x.token, r.me);
+      if (r.me && get().servers.some((s) => accountOf(s) === key && s.enabled && !s.gone)) scheduleSync(300);
+      return r as unknown as T;
+    },
+
+    async signOut(key) {
+      const mine = get().servers.filter((x) => accountOf(x) === key);
+      if (!mine.length) return;
+      // The server forgets this device's token (it may be gone already, or unreachable: the device forgets it all the same).
+      await accountCall(mine[0].url, "/v1/logout", { token: mine[0].token, body: {} }).catch(() => {});
+      const rest = get().servers.filter((x) => accountOf(x) !== key);
+      for (const x of mine) {
+        if (rest.length) await purgeOrigin(db, x.id);
+        else await assignOrigin(db, x.id, "");
+        await setMeta(db, `sync_cursor:${x.id}`, "0");
+      }
+      if (!rest.some((x) => x.id === get().defaultServer)) {
+        await setDefaultServer(db, rest[0]?.id ?? "");
+        set({ defaultServer: rest[0]?.id ?? "" });
+      }
+      const gone = new Set(mine.map((x) => x.id));
+      const { [key]: _was, ...accounts } = get().accounts;
+      set({ accounts, serverSync: Object.fromEntries(Object.entries(get().serverSync).filter(([id]) => !gone.has(id))) });
+      await storeServers(rest);
+      await get().reload();
+      set({ sync: sumUp() });
+    },
+
     async updateServer(id, patch) {
       const cur = get().servers.find((x) => x.id === id);
       if (!cur) return;
@@ -1550,7 +1820,12 @@ export const useStore = create<State>((set, get) => {
     },
 
     async syncNow() {
-      const on = get().servers.filter((x) => x.enabled);
+      const on = get().servers.filter((x) => x.enabled && !x.gone);
+      // New spaces, names and members: asked every ten minutes.
+      if (get().servers.some((x) => x.account) && Date.now() - accountsAsked > 10 * 60 * 1000) {
+        accountsAsked = Date.now();
+        void get().refreshAccounts();
+      }
       if (!on.length || syncing) {
         if (!on.length) set({ sync: { status: "off" } });
         return;
@@ -1572,7 +1847,7 @@ export const useStore = create<State>((set, get) => {
 
     async widgetState() {
       // Positions first: data read after them is at least as new (a widget then pulls a row twice, never misses one).
-      const on = get().servers.filter((x) => x.enabled);
+      const on = get().servers.filter((x) => x.enabled && !x.gone);
       const cursors = await Promise.all(on.map((x) => getMeta(db, `sync_cursor:${x.id}`)));
       const { lists, sections, tasks, settings, serverSync } = get();
       const open = new Set(tasks.filter((t) => t.status === 0 && !t.parent_id).map((t) => t.id));
@@ -1580,7 +1855,7 @@ export const useStore = create<State>((set, get) => {
         v: 1,
         at: Date.now(),
         synced: on.length ? Math.min(...on.map((x) => serverSync[x.id]?.last ?? 0)) : 0,
-        servers: on.map((x, i) => ({ id: x.id, url: x.url, token: x.token, cursor: Number(cursors[i] ?? 0) || 0 })),
+        servers: on.map((x, i) => ({ id: x.id, url: x.url, token: x.token, ...(x.space ? { space: x.space } : {}), cursor: Number(cursors[i] ?? 0) || 0 })),
         lists,
         sections,
         // Open tasks and all their subtasks (a repeating task's done copy takes its checklist along).

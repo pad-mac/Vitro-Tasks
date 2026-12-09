@@ -101,10 +101,11 @@ export async function setMeta(db: Db, key: string, value: string): Promise<void>
 
 // ---------- Sync helpers ----------
 
-/** Unsent rows of one server (only what that server keeps; `origin` itself is not sent). */
-export async function collectDirty(db: Db, origin = ""): Promise<ChangeSet> {
+/** Unsent rows of one server (only what that server keeps; `origin` itself is not sent). `skip`: entities it does not keep yet. */
+export async function collectDirty(db: Db, origin = "", skip: EntityName[] = []): Promise<ChangeSet> {
   const out: ChangeSet = {};
   for (const name of ENTITY_NAMES) {
+    if (skip.includes(name)) continue;
     const rows = await db.all<Row>(`SELECT ${colNames(name).join(", ")} FROM ${name} WHERE dirty = 1 AND origin = $1`, [origin]);
     if (rows.length) out[name] = rows;
   }
@@ -174,7 +175,12 @@ export async function markClean(db: Db, pushed: ChangeSet): Promise<void> {
  * local one unless the local copy is newer or has unsent edits of the same age.
  * Returns how many rows changed locally.
  */
-export async function applyRemote(db: Db, changes: ChangeSet, origin = ""): Promise<number> {
+/**
+ * `refresh`: entities this device once pulled with an app that did not know all
+ * their fields (or them at all): the server's copy of a version it already has
+ * replaces its own (which lacks what the older app dropped), unless changed here since.
+ */
+export async function applyRemote(db: Db, changes: ChangeSet, origin = "", refresh: EntityName[] = []): Promise<number> {
   let applied = 0;
   for (const name of ENTITY_NAMES) {
     for (const row of changes[name] ?? []) {
@@ -191,7 +197,8 @@ export async function applyRemote(db: Db, changes: ChangeSet, origin = ""): Prom
       if (local.length) {
         const l = local[0];
         if (l.updated_at > remoteTs) continue;
-        if (l.updated_at === remoteTs) continue; // same version (or our own echo)
+        // Same version (or our own echo); refreshed, the server's copy if nothing changed here.
+        if (l.updated_at === remoteTs && !(refresh.includes(name) && !l.dirty)) continue;
       }
       const full = withDefaults(name, row);
       await db.exec(

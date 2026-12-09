@@ -3,6 +3,7 @@ import { CalendarView, EditModeToggle } from "./components/CalendarView";
 import { ContextMenu } from "./components/ContextMenu";
 import { HoldMenu } from "./components/HoldMenu";
 import { DeleteAsk } from "./components/DeleteAsk";
+import { ModuleSetup, SectionsButton } from "./components/Modules";
 import { KanbanView } from "./components/KanbanView";
 import { ListView } from "./components/ListView";
 import { ListBubble, MobileAdd, MobileBar, MobileTaskSheet, useEdgeSwipe, useTouchGestures } from "./components/Mobile";
@@ -283,6 +284,7 @@ const TaskViews = memo(function TaskViews({ view, split = false }: { view: TaskV
               )}
             </Popover>
             {mode !== "timeline" && <FoldAllButton groups={groups} completed={false} />}
+            {view.kind === "list" && <SectionsButton listId={view.id} />}
             <Popover align="right" title="View" trigger={<span className="icon-btn icon-btn-lg"><Icon name="dots" size={18} /></span>}>
               {(close) => (
                 <div className="menu cm">
@@ -846,6 +848,7 @@ export function App() {
       <Composer />
       <ContextMenu />
       <DeleteAsk />
+      <ModuleSetup />
       {settingsOpen && <Settings onClose={() => setSettingsOpen(false)} />}
       {isMobile && (
         <>

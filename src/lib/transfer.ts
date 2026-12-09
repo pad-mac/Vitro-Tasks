@@ -50,8 +50,8 @@ export function toCsvLine(values: unknown[]): string {
 
 // ---------- Vitro CSV ----------
 
-const RECORD: Record<EntityName, string> = { lists: "list", sections: "section", tasks: "task", settings: "setting" };
-const ORDER: EntityName[] = ["lists", "sections", "tasks", "settings"];
+const RECORD: Record<EntityName, string> = { lists: "list", sections: "section", tasks: "task", settings: "setting", duties: "duty" };
+const ORDER: EntityName[] = ["lists", "sections", "tasks", "settings", "duties"];
 
 /** One header for every record type: record, id, then all columns in schema order. */
 function exportColumns(): string[] {

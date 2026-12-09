@@ -9,6 +9,7 @@ import { SMART_ICONS } from "./Sidebar";
 import { Check, Icon, InlineInput, MenuItem, Popover, Rich } from "./ui";
 import { firstLineOf } from "../lib/markdown";
 import { GroupSelect, SelectCircle, selectTap } from "./Select";
+import { ModuleBlock } from "./Modules";
 
 /** A subtask inside a card: check and title; a tap opens it. */
 function CardSub({ task, parent }: { task: Task; parent: Task }) {
@@ -210,9 +211,9 @@ export function KanbanView({ view, groups, sectioned, sort, groupBy, side = fals
   const floating = days && wide;
   const board = (
     <div className="kanban">
-      {groups.map((g) => (
-        <Column key={g.key} group={g} view={view} sort={sort} sectioned={sectioned} flat={flat} />
-      ))}
+      {groups.map((g) =>
+        g.module ? <ModuleBlock key={g.key} group={g} layout="column" /> : <Column key={g.key} group={g} view={view} sort={sort} sectioned={sectioned} flat={flat} />,
+      )}
       {sectioned && (
         <section className="column column-add">
           {adding ? (
@@ -351,7 +352,7 @@ function SideColumn() {
               />
             </div>
           )}
-          {groups.map((g) => (
+          {groups.filter((g) => !g.module).map((g) => (
             <SideGroup key={g.key} group={g} view={live} sort={prefs.sort_by} />
           ))}
         </div>

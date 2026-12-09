@@ -232,6 +232,8 @@ export function TimelineView({ view, groups, sectioned }: { view: ViewRef; group
               <i className="tl-today" style={{ left: todayX + dayW / 2 }} />
             </div>
             {groups.map((g) => {
+              // Modules have no dates to show.
+              if (g.module) return null;
               const { items, lanes } = layout(g.tasks, rangeStart, dayW);
               const closed = collapsed[g.key];
               // Rows without anything dated only matter as section lanes.

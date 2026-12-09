@@ -112,7 +112,7 @@ describe.skipIf(!(env.TEST_DATABASE_URL_2 && env.TEST_DATABASE_URL_3) && !env.TE
   beforeAll(async () => {
     for (const [i, url] of (await databases()).entries()) {
       const pool = new pg.Pool({ connectionString: url, max: 1 });
-      await pool.query("DROP TABLE IF EXISTS lists, sections, tasks, settings; DROP SEQUENCE IF EXISTS vitro_seq");
+      await pool.query("DROP TABLE IF EXISTS lists, sections, tasks, settings, duties; DROP SEQUENCE IF EXISTS vitro_seq");
       await migrate(pool);
       const server = createServer(pool, TOKEN);
       await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));

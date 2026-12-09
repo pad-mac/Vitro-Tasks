@@ -1,14 +1,16 @@
-// Vitro Tasks sync server: Postgres + one sync endpoint.
+// Vitro Tasks sync server: Postgres, accounts with spaces (accounts.ts), and
+// one sync endpoint per space.
 // Config via environment: DATABASE_URL, VITRO_TOKEN, PORT (default 8787).
 import http from "node:http";
 import pg from "pg";
+import * as acc from "./accounts";
+import { HttpError, MAIN_SPACE } from "./accounts";
 import {
   ENTITY_NAMES,
   LOCAL_COLS,
   SYNC_PROTOCOL,
   colNames,
   intCols,
-  postgresDdl,
   withDefaults,
   type ChangeSet,
   type EntityName,
@@ -22,8 +24,9 @@ pg.types.setTypeParser(20, (v) => Number(v)); // BIGINT -> number
 /** The release this server was built from (set in the published image). */
 const VERSION = process.env.VITRO_VERSION || "dev";
 
+/** Creates or upgrades every table (accounts, the main space as before, every other space). */
 export async function migrate(pool: pg.Pool): Promise<void> {
-  for (const stmt of postgresDdl()) await pool.query(stmt);
+  await acc.migrateAll(pool);
 }
 
 function validRow(row: Row): boolean {
@@ -40,7 +43,7 @@ const EXTRA_LIMIT = 32 * 1024;
  * row keeps every field the incoming one leaves out (an older app does not
  * clear what a newer one set). Fields without a column go into `extra`.
  */
-function rowWrite(name: EntityName, row: Row): { sql: string; params: unknown[] } {
+function rowWrite(name: EntityName, row: Row, schema = "public"): { sql: string; params: unknown[] } {
   const cols = colNames(name);
   const known = new Set(cols);
   const extra: Record<string, unknown> = {};
@@ -57,21 +60,22 @@ function rowWrite(name: EntityName, row: Row): { sql: string; params: unknown[] 
     if (!Number.isFinite(n) || Math.abs(n) > Number.MAX_SAFE_INTEGER) throw new HttpError(400, `bad number in a ${name} row: ${c}`);
     full[c] = Math.round(n);
   }
-  const set = [...present.map((c) => `${c} = EXCLUDED.${c}`), `extra = ${name}.extra || EXCLUDED.extra`, "seq = EXCLUDED.seq"];
+  const set = [...present.map((c) => `${c} = EXCLUDED.${c}`), `extra = cur.extra || EXCLUDED.extra`, "seq = EXCLUDED.seq"];
   return {
     sql:
-      `INSERT INTO ${name} (${cols.join(", ")}, extra, seq) VALUES (${cols.map((_, i) => `$${i + 1}`).join(", ")}, $${cols.length + 1}::jsonb, nextval('vitro_seq')) ` +
-      `ON CONFLICT (id) DO UPDATE SET ${set.join(", ")} WHERE ${name}.updated_at < EXCLUDED.updated_at`,
+      `INSERT INTO ${schema}.${name} AS cur (${cols.join(", ")}, extra, seq) VALUES (${cols.map((_, i) => `$${i + 1}`).join(", ")}, $${cols.length + 1}::jsonb, nextval('public.vitro_seq')) ` +
+      `ON CONFLICT (id) DO UPDATE SET ${set.join(", ")} WHERE cur.updated_at < EXCLUDED.updated_at`,
     params: [...cols.map((c) => full[c] ?? null), extraJson],
   };
 }
 
 /**
- * Applies a client's changes and returns everything newer than its cursor.
- * Last write wins per row by updated_at; every accepted write gets the next
- * sequence number, which is what cursors count.
+ * Applies a client's changes and returns everything newer than its cursor, in
+ * one space (its tables' schema; "public" is the main space, the tables from
+ * before accounts). Last write wins per row by updated_at; every accepted
+ * write gets the next sequence number, which is what cursors count.
  */
-export async function sync(pool: pg.Pool, req: SyncRequest): Promise<SyncResponse> {
+export async function sync(pool: pg.Pool, req: SyncRequest, schema = "public"): Promise<SyncResponse> {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -80,7 +84,7 @@ export async function sync(pool: pg.Pool, req: SyncRequest): Promise<SyncRespons
     for (const name of ENTITY_NAMES) {
       for (const row of req.changes?.[name] ?? []) {
         if (!validRow(row)) throw new HttpError(400, `invalid ${name} row`);
-        const { sql, params } = rowWrite(name, row);
+        const { sql, params } = rowWrite(name, row, schema);
         await client.query(sql, params);
       }
     }
@@ -89,7 +93,7 @@ export async function sync(pool: pg.Pool, req: SyncRequest): Promise<SyncRespons
     let cursor = since;
     for (const name of ENTITY_NAMES) {
       const cols = colNames(name);
-      const r = await client.query(`SELECT ${cols.join(", ")}, extra, seq FROM ${name} WHERE seq > $1 ORDER BY seq`, [since]);
+      const r = await client.query(`SELECT ${cols.join(", ")}, extra, seq FROM ${schema}.${name} WHERE seq > $1 ORDER BY seq`, [since]);
       if (r.rows.length) {
         changes[name] = r.rows.map(({ seq, extra, ...row }) => {
           cursor = Math.max(cursor, seq);
@@ -99,21 +103,12 @@ export async function sync(pool: pg.Pool, req: SyncRequest): Promise<SyncRespons
       }
     }
     await client.query("COMMIT");
-    return { cursor, changes, server: { protocol: SYNC_PROTOCOL, version: VERSION } };
+    return { cursor, changes, server: { protocol: SYNC_PROTOCOL, version: VERSION, accounts: true } };
   } catch (e) {
     await client.query("ROLLBACK").catch(() => {});
     throw e;
   } finally {
     client.release();
-  }
-}
-
-class HttpError extends Error {
-  constructor(
-    public status: number,
-    message: string,
-  ) {
-    super(message);
   }
 }
 
@@ -133,6 +128,20 @@ function readBody(req: http.IncomingMessage, limit = 20 * 1024 * 1024): Promise<
   });
 }
 
+async function json(req: http.IncomingMessage, limit?: number): Promise<Record<string, unknown>> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse((await readBody(req, limit)) || "{}");
+  } catch (e) {
+    if (e instanceof HttpError) throw e;
+    throw new HttpError(400, "body is not valid JSON");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new HttpError(400, "body is not a JSON object");
+  return parsed as Record<string, unknown>;
+}
+
+const SPACE_PATH = /^\/v1\/spaces\/([A-Za-z0-9_-]{1,64})\/(sync|rename|members|members\/remove|members\/role)$/;
+
 export function createServer(pool: pg.Pool, token: string): http.Server {
   return http.createServer(async (req, res) => {
     const cors = {
@@ -141,7 +150,7 @@ export function createServer(pool: pg.Pool, token: string): http.Server {
       "access-control-allow-methods": "GET, POST, OPTIONS",
     };
     const send = (status: number, body: unknown) => {
-      res.writeHead(status, { "content-type": "application/json", ...cors });
+      res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store", ...cors });
       res.end(JSON.stringify(body));
     };
     try {
@@ -150,17 +159,60 @@ export function createServer(pool: pg.Pool, token: string): http.Server {
         return void res.end();
       }
       const path = (req.url ?? "/").split("?")[0];
-      if (req.method === "GET" && path === "/v1/health") return send(200, { ok: true, version: VERSION });
-      if (req.headers.authorization !== `Bearer ${token}`) throw new HttpError(401, "bad or missing token");
-      if (req.method === "POST" && path === "/v1/sync") {
-        let parsed: SyncRequest;
-        try {
-          parsed = JSON.parse(await readBody(req));
-        } catch (e) {
-          if (e instanceof HttpError) throw e;
-          throw new HttpError(400, "body is not valid JSON");
+      if (req.method === "GET" && path === "/v1/health") return send(200, { ok: true, version: VERSION, protocol: SYNC_PROTOCOL, accounts: true });
+      const post = req.method === "POST";
+      const small = 64 * 1024;
+      // Signing in needs no token.
+      if (post && path === "/v1/login") {
+        const r = await acc.login(pool, await json(req, small));
+        return send(200, { token: r.token, me: await acc.me(pool, r.principal) });
+      }
+      if (post && path === "/v1/register") {
+        const r = await acc.register(pool, await json(req, small));
+        return send(200, { token: r.token, me: await acc.me(pool, r.principal) });
+      }
+      const who = await acc.principal(pool, req.headers.authorization, token);
+      // The server's own token syncs the main space, as before accounts.
+      if (post && path === "/v1/sync") {
+        if (who.kind !== "legacy") throw new HttpError(400, "Name the space: POST /v1/spaces/<id>/sync");
+        return send(200, await sync(pool, (await json(req)) as unknown as SyncRequest));
+      }
+      const spacePath = SPACE_PATH.exec(path);
+      if (post && spacePath) {
+        const [, space, what] = spacePath;
+        if (what === "sync") {
+          const schema = await acc.spaceSchema(pool, who, space);
+          return send(200, await sync(pool, (await json(req)) as unknown as SyncRequest, schema));
         }
-        return send(200, await sync(pool, parsed));
+        const body = await json(req, small);
+        if (what === "rename") await acc.renameSpace(pool, who, space, body);
+        else if (what === "members") await acc.addMember(pool, who, space, body);
+        else if (what === "members/remove") await acc.removeMember(pool, who, space, body);
+        else await acc.setRole(pool, who, space, body);
+        return send(200, { me: await acc.me(pool, who) });
+      }
+      if (req.method === "GET" && path === "/v1/me") return send(200, await acc.me(pool, who));
+      if (post) {
+        if (path === "/v1/setup") {
+          const r = await acc.setup(pool, who, await json(req, small));
+          return send(200, { token: r.token, me: await acc.me(pool, r.principal), space: MAIN_SPACE });
+        }
+        if (path === "/v1/logout") {
+          await acc.logout(pool, who);
+          return send(200, { ok: true });
+        }
+        const body = await json(req, small);
+        if (path === "/v1/password") await acc.changePassword(pool, who, body);
+        else if (path === "/v1/devices/remove") await acc.removeDevice(pool, who, body);
+        else if (path === "/v1/spaces") {
+          const id = await acc.newSpace(pool, who, body);
+          return send(200, { id, me: await acc.me(pool, who) });
+        } else if (path === "/v1/invites") {
+          const invite = await acc.newInvite(pool, who);
+          return send(200, { invite, me: await acc.me(pool, who) });
+        } else if (path === "/v1/invites/remove") await acc.removeInvite(pool, who, body);
+        else throw new HttpError(404, "not found");
+        return send(200, { me: await acc.me(pool, who) });
       }
       throw new HttpError(404, "not found");
     } catch (e) {

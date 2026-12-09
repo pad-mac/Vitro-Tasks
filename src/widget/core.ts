@@ -22,6 +22,8 @@ export interface WidgetServer {
   id: string;
   url: string;
   token: string;
+  /** A space on a server with accounts (its own sync address). */
+  space?: string;
   /** The app's sync position with it. */
   cursor: number;
 }
@@ -176,7 +178,8 @@ export function requests(stateJson: string, pulledJson: string, changesJson: str
       const changes: ChangeSet = {};
       for (const c of w.changes) if (!c.pushed && c.origin === s.id) (changes[c.entity] ??= []).push(c.row);
       const body: SyncRequest = { since: Math.max(s.cursor || 0, w.pulled.cursors[s.id] ?? 0), changes };
-      return { server: s.id, url: `${cleanUrl(s.url)}/v1/sync`, token: s.token, body: JSON.stringify(body) };
+      const url = s.space ? `${cleanUrl(s.url)}/v1/spaces/${encodeURIComponent(s.space)}/sync` : `${cleanUrl(s.url)}/v1/sync`;
+      return { server: s.id, url, token: s.token, body: JSON.stringify(body) };
     }),
   );
 }

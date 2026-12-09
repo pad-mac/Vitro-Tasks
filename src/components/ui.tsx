@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { serverMarks } from "../lib/marks";
 import { createPortal } from "react-dom";
 import { useStore, type Anchor } from "../store";
 import {
@@ -190,11 +191,22 @@ const PATHS: Record<string, ReactNode> = {
   undo: <path d="M4.5 6.5h6a3 3 0 0 1 0 6H7M6.5 4.5l-2 2 2 2" />,
   expand: <path d="M9.5 3h3.5v3.5M6.5 13H3V9.5M13 3L9 7M3 13l4-4" />,
   arrowup: <path d="M8 13V3.5M4.2 7.3L8 3.5l3.8 3.8" />,
+  arrowdown: <path d="M8 3v9.5M4.2 8.7L8 12.5l3.8-3.8" />,
+  minus: <path d="M3.5 8h9" />,
   download: <path d="M8 2.5v7.5M5 7.2l3 3 3-3M3 13.2h10" />,
   upload: <path d="M8 10.5V3M5 5.8l3-3 3 3M3 13.2h10" />,
   winmin: <path d="M4 8h8" />,
   winmax: <rect x="4.2" y="4.2" width="7.6" height="7.6" rx="1" />,
   lines: <path d="M3 4.5h10M3 8h10M3 11.5h6.5" />,
+  // A list's sections and modules: a module's block over section lines.
+  sections: (
+    <>
+      <rect x="2.5" y="2.5" width="11" height="5" rx="1.8" />
+      <path d="M2.5 10.5h11M2.5 13.5h7" />
+    </>
+  ),
+  // A handle to drag a row by.
+  grip: <path d="M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.01M10 12h.01" />,
   // Chevrons together (fold all) and apart (unfold all).
   foldall: <path d="M5 2.5l3 3 3-3M5 13.5l3-3 3 3" />,
   unfoldall: <path d="M5 5.5l3-3 3 3M5 10.5l3 3 3-3" />,
@@ -1231,20 +1243,7 @@ export function FloatingPanel({
   );
 }
 
-/**
- * Short marks for the sync servers: the first letter of each name, two letters
- * where first letters clash ("Home", "HU" → "Ho", "HU").
- */
-export function serverMarks(servers: { id: string; name: string }[]): Map<string, string> {
-  const first = (n: string) => (n.trim()[0] ?? "?").toUpperCase();
-  const two = (n: string) => {
-    const words = n.trim().split(/\s+/);
-    return words.length > 1 ? (words[0][0] + words[1][0]).toUpperCase() : n.trim().slice(0, 2).replace(/^./, (c) => c.toUpperCase());
-  };
-  const out = new Map<string, string>();
-  for (const x of servers) out.set(x.id, servers.filter((y) => first(y.name) === first(x.name)).length > 1 ? two(x.name) : first(x.name));
-  return out;
-}
+export { serverMarks };
 
 /** Which server a list lives on, as a small mark (shown when there is more than one server). */
 export function ServerMark({ id }: { id: string | undefined }) {
