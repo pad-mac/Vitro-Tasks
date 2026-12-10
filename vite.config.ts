@@ -79,7 +79,7 @@ self.addEventListener("fetch", (e) => {
 }
 
 // Tauri expects a fixed port and ignores src-tauri when watching.
-// The web version (GitHub Pages) lives under /Vitro-Tasks/: VITRO_BASE sets that for its build.
+// The web version is served from the site's root; VITRO_BASE sets a sub-path for its build.
 export default defineConfig({
   base: process.env.VITRO_BASE ?? "/",
   plugins: [react(), serviceWorker()],

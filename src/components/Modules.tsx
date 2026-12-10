@@ -207,7 +207,7 @@ function DutyTile({ duty, members, today }: { duty: Duty; members: string[]; tod
             title="Whose turn"
             trigger={
               <span className="duty-who">
-                <i className="member-avatar">{initials(turn)}</i>
+                <span className="duty-who-mark"><i className="member-avatar">{initials(turn)}</i></span>
                 <span className="duty-who-name">{done ? `${turn} next` : turn}</span>
               </span>
             }

@@ -31,6 +31,9 @@
   --on-ink: #f2f2f2;
   /* Board cards: a little greyer than other raised surfaces in the light theme. */
   --card: #e9e9e9;
+  /* The hover and active greys laid on a card, as solid colours (for pieces that overlap). */
+  --card-hover: color-mix(in srgb, var(--card), #000 4.5%);
+  --card-active: color-mix(in srgb, var(--card), #000 8.5%);
   --switch-track: rgba(0, 0, 0, 0.13);
   --switch-edge: rgba(0, 0, 0, 0.06);
   --knob: #ffffff;
@@ -63,6 +66,8 @@
   --ink: #e2e2e2;
   --on-ink: #1c1c1c;
   --card: #242424;
+  --card-hover: color-mix(in srgb, var(--card), #fff 5%);
+  --card-active: color-mix(in srgb, var(--card), #fff 9%);
   --switch-track: rgba(255, 255, 255, 0.15);
   --switch-edge: rgba(255, 255, 255, 0.04);
   --knob: #d4d4d4;
@@ -1966,29 +1971,32 @@ html:not(.is-mobile) .ask-btn:hover { background: var(--active); }
 .duty-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; padding: 2px 0 14px; }
 .duty-grid.is-stacked { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 0; }
 /* The text at the left, whose turn in the middle of the room that is left, the check at the right. */
-.duty-tile { position: relative; container-type: inline-size; display: flex; align-items: center; gap: 12px; padding: 12px; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); }
+.duty-tile { position: relative; display: flex; align-items: center; gap: 12px; padding: 12px; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); }
 .duty-text { flex: 0 1 auto; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
-.duty-mid { flex: 1 0 auto; display: flex; justify-content: center; }
+/* The room between the text and the button: whose turn sits in its middle, with the name where it fits. */
+.duty-mid { flex: 1 1 0; min-width: 24px; display: flex; justify-content: center; }
+.duty-mid > .pop, .duty-mid .pop-trigger { min-width: 0; max-width: 100%; }
 .duty-title { max-width: 100%; font-size: calc(15.5px * var(--ts)); font-weight: 500; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .duty-due { font-size: calc(12.5px * var(--ts)); color: var(--faint); }
 .duty-every { font-style: normal; color: var(--faint); font-weight: 400; }
 .duty-tile.tone-overdue .duty-due { color: var(--red); }
 .duty-tile.tone-today .duty-due { color: var(--text); font-weight: 500; }
 .duty-tile.tone-soon .duty-due { color: var(--muted); }
-.duty-who { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px 0 2px; border-radius: 12px; background: var(--hover); color: var(--muted); font-size: calc(12.5px * var(--ts)); transition: background var(--fast), color var(--fast); }
-.duty-who .member-avatar { width: 20px; height: 20px; font-size: calc(10.5px * var(--ts)); background: var(--raised); }
-.duty-who:hover, .pop-trigger.is-open > .duty-who { background: var(--active); color: var(--text); }
+/* Whose turn: the mark, and the whole name beside it where the room allows. Where it does not, the name
+   wraps onto a second line, clipped away: the mark alone stays, centred (never a name cut short). The
+   name's pill runs on under the mark's round right side, in the same grey, so the two read as one pill. */
+.duty-who { display: flex; flex-wrap: wrap; justify-content: center; align-content: flex-start; min-width: 0; max-width: 100%; height: 24px; overflow: hidden; border-radius: 12px; color: var(--muted); font-size: calc(12.5px * var(--ts)); transition: color var(--fast); }
+.duty-who-mark { position: relative; z-index: 1; display: flex; align-items: center; height: 100%; padding: 0 2px; border-radius: inherit; background: var(--card-hover); transition: background var(--fast); }
+.duty-who-name { display: flex; align-items: center; height: 100%; margin-left: -12px; padding: 0 9px 0 18px; border-radius: 0 12px 12px 0; background: var(--card-hover); white-space: nowrap; transition: background var(--fast); }
+.duty-who .member-avatar { flex: none; width: 20px; height: 20px; font-size: calc(10.5px * var(--ts)); background: var(--raised); }
+.duty-who:hover, .pop-trigger.is-open > .duty-who { color: var(--text); }
+.duty-who:hover > span, .pop-trigger.is-open > .duty-who > span { background: var(--card-active); }
 /* The done button: round, like nothing else in a list, so it reads as the module's one action. */
 .duty-check { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; border: 1.5px solid var(--faint); color: transparent; transition: background var(--fast), border-color var(--fast), color var(--fast), transform var(--fast); }
 .duty-check:hover { border-color: var(--text); color: var(--muted); }
 .duty-check:active { transform: scale(0.92); }
 .duty-tile.tone-overdue .duty-check, .duty-tile.tone-today .duty-check { border-color: var(--text); }
 .duty-check.is-done, .duty-check.is-done:hover { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
-/* A narrow tile (a board's column): whose turn shows as the mark alone. */
-@container (max-width: 299px) {
-  .duty-who-name { display: none; }
-  .duty-who { padding: 0 2px; }
-}
 .module-empty { display: flex; align-items: center; gap: 12px; width: 100%; margin: 2px 0 14px; padding: 12px; border: 1px dashed var(--line); border-radius: var(--r-lg); color: var(--muted); text-align: left; transition: border-color var(--fast), color var(--fast); }
 .module-empty:hover { border-color: var(--faint); color: var(--text); }
 .module-empty b { display: block; font-weight: 500; color: var(--text); }
@@ -2076,8 +2084,12 @@ html:not(.is-mobile) .ask-btn:hover { background: var(--active); }
 .is-mobile .duty-check:hover { border-color: var(--faint); color: transparent; }
 .is-mobile .duty-tile.tone-overdue .duty-check:hover, .is-mobile .duty-tile.tone-today .duty-check:hover { border-color: var(--text); }
 .is-mobile .duty-check.is-done:hover { border-color: var(--ink); color: var(--on-ink); }
-.is-mobile .duty-who:hover { background: var(--hover); color: var(--muted); }
-.is-mobile .duty-who { height: 28px; padding-right: 11px; font-size: calc(13.5px * var(--ts)); }
+.is-mobile .duty-who:hover { color: var(--muted); }
+.is-mobile .duty-who:hover > span { background: var(--card-hover); }
+.is-mobile .pop-trigger.is-open > .duty-who > span { background: var(--card-active); }
+.is-mobile .duty-who { height: 28px; border-radius: 14px; font-size: calc(13.5px * var(--ts)); }
+.is-mobile .duty-who-mark { padding: 0 4px; }
+.is-mobile .duty-who-name { margin-left: -14px; padding: 0 11px 0 20px; border-radius: 0 14px 14px 0; }
 .is-mobile .module-empty:hover { border-color: var(--line); color: var(--muted); }
 /* The keyboard: over the page in the browser (--kb), so the sheet ends above it; the iOS app shortens the page itself. */
 .is-mobile .setup-layer { place-items: stretch; grid-template: minmax(0, 1fr) / minmax(0, 1fr); bottom: var(--kb, 0px); }
