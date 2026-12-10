@@ -45,7 +45,8 @@ export const ENTITIES: Entity[] = [
       { name: "list_id", type: "text", def: "''" },
       { name: "name", type: "text", def: "''" },
       { name: "position", type: "real", def: "0" },
-      // '' a section; otherwise a module in the section's place: "rotation" (jobs done in turns, see lib/modules).
+      // '' a section; otherwise a module in the section's place: "rotation" (jobs done in turns),
+      // "description" (a text written in place); see lib/modules.
       { name: "kind", type: "text", def: "''" },
       // A module's own settings as JSON (a rotation: its members).
       { name: "config", type: "text", def: "''" },
@@ -246,7 +247,7 @@ export interface Section extends SyncMeta {
   list_id: string;
   name: string;
   position: number;
-  /** '' (or missing, from an older app or server): a section; "rotation": a module (lib/modules). */
+  /** '' (or missing, from an older app or server): a section; "rotation" or "description": a module (lib/modules). */
   kind?: SectionKind;
   /** A module's settings (JSON). */
   config?: string;
@@ -283,7 +284,7 @@ export interface Setting extends SyncMeta {
 }
 
 /** A section, or a module in a section's place (`kind`). */
-export type SectionKind = "" | "rotation";
+export type SectionKind = "" | "rotation" | "description";
 
 export type DutyUnit = "day" | "week" | "month";
 

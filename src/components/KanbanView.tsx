@@ -128,7 +128,6 @@ function Column({ group, view, sort, sectioned, flat }: { group: Group; view: Vi
   const [adding, setAdding] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const updateSection = useStore((s) => s.updateSection);
-  const deleteSection = useStore((s) => s.deleteSection);
   const dropTask = useStore((s) => s.dropTask);
   const create = useCreateTask();
   const drop = useReorderTarget(group.key, ".card[data-id]", (id, index) => void dropTask(view, sort, group, id, index));
@@ -148,7 +147,7 @@ function Column({ group, view, sort, sectioned, flat }: { group: Group; view: Vi
             onCancel={() => setRenaming(false)}
           />
         ) : (
-          <span className="group-label">
+          <span className="group-label" onDoubleClick={() => isSection && setRenaming(true)}>
             {group.color && <i className="dot" style={{ background: group.color }} />}
             {group.label || "Tasks"}
           </span>
@@ -158,16 +157,6 @@ function Column({ group, view, sort, sectioned, flat }: { group: Group; view: Vi
         <button type="button" className="icon-btn" title="Add task to this column" onClick={() => setAdding(true)}>
           <Icon name="plus" size={16} />
         </button>
-        {isSection && (
-          <Popover align="right" title="Section options" trigger={<span className="icon-btn"><Icon name="dots" /></span>}>
-            {(close) => (
-              <div className="menu">
-                <MenuItem onClick={() => { setRenaming(true); close(); }}><Icon name="edit" size={15} /> Rename</MenuItem>
-                <MenuItem danger onClick={() => { void deleteSection(group.key); close(); }}><Icon name="trash" size={15} /> Delete</MenuItem>
-              </div>
-            )}
-          </Popover>
-        )}
       </header>
       <div className="column-body" onScroll={(e) => e.currentTarget.classList.toggle("is-scrolled", e.currentTarget.scrollTop > 0)}>
         {adding && (
@@ -217,14 +206,18 @@ export function KanbanView({ view, groups, sectioned, sort, groupBy, side = fals
       {sectioned && (
         <section className="column column-add">
           {adding ? (
-            <InlineInput
-              placeholder="Section name"
-              onCommit={(v) => {
-                void addSection((view as { id: string }).id, v);
-                setAdding(false);
-              }}
-              onCancel={() => setAdding(false)}
-            />
+            // A new section: a column header whose name is being typed.
+            <header className="column-head">
+              <InlineInput
+                className="inline-bare group-label"
+                placeholder="New section"
+                onCommit={(v) => {
+                  void addSection((view as { id: string }).id, v);
+                  setAdding(false);
+                }}
+                onCancel={() => setAdding(false)}
+              />
+            </header>
           ) : (
             <button type="button" className="ghost-btn" onClick={() => setAdding(true)}>
               <Icon name="plus" size={14} /> Add section

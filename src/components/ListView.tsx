@@ -1,17 +1,57 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { isMobile } from "../lib/platform";
 import { defaultsForView, type Group, type ViewRef } from "../lib/views";
-import type { SortBy } from "../shared/schema";
+import type { SortBy, Task } from "../shared/schema";
 import { useStore } from "../store";
-import { AddBar, GhostRow, TaskRow, useReorderTarget } from "./tasks";
+import { openAddSheet } from "./Mobile";
+import { AddBar, GhostRow, TaskRow, useCreateTask, useReorderTarget } from "./tasks";
 import { GroupSelect } from "./Select";
 import { ModuleBlock } from "./Modules";
-import { Icon, InlineInput, MenuItem, Popover } from "./ui";
+import { Icon, InlineInput } from "./ui";
 
-function GroupBlock({ group, view, sectioned, sort, reorder }: { group: Group; view: ViewRef; sectioned: boolean; sort: SortBy; reorder: boolean }) {
+/** A new task typed in place at the end of a section (the phone opens its add sheet instead). Enter adds it and starts the next. */
+function AddRow({ base, onDone }: { base: Partial<Task>; onDone: () => void }) {
+  const [value, setValue] = useState("");
+  const create = useCreateTask();
+  // Escape ends it without adding (and a blur after that adds nothing either).
+  const ended = useRef(false);
+  const end = (add: boolean) => {
+    if (ended.current) return;
+    ended.current = true;
+    if (add && value.trim()) void create(value, base);
+    onDone();
+  };
+  return (
+    <div className="task-row add-row">
+      <span className="check" />
+      <div className="task-main">
+        <div className="task-line">
+          <input
+            autoFocus
+            className="inline-input inline-bare"
+            value={value}
+            placeholder="New task"
+            onChange={(e) => setValue(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                if (!value.trim()) return end(false);
+                void create(value, base);
+                setValue("");
+              } else if (e.key === "Escape") end(false);
+            }}
+            onBlur={() => end(true)}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function GroupBlock({ group, view, sectioned, sort, reorder, canAdd }: { group: Group; view: ViewRef; sectioned: boolean; sort: SortBy; reorder: boolean; canAdd: boolean }) {
   const [collapsed, setCollapsed] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  const [adding, setAdding] = useState(false);
   const updateSection = useStore((s) => s.updateSection);
-  const deleteSection = useStore((s) => s.deleteSection);
   const dropTask = useStore((s) => s.dropTask);
   // Dropping anywhere on a collapsed group puts the task at its end.
   const drop = useReorderTarget(group.key, '.task-row[data-depth="0"]', (id, index) => void dropTask(view, sort, group, id, collapsed ? group.tasks.length : index), reorder);
@@ -40,20 +80,27 @@ function GroupBlock({ group, view, sectioned, sort, reorder }: { group: Group; v
             </span>
           )}
           <span className="count">{group.tasks.length}</span>
-          {isSection && (
-            <Popover className="hover-reveal" trigger={<Icon name="dots" size={14} />} title="Section options">
-              {(close) => (
-                <div className="menu">
-                  <MenuItem onClick={() => { setRenaming(true); close(); }}>Rename section</MenuItem>
-                  <MenuItem danger onClick={() => { void deleteSection(group.key); close(); }}>Delete section</MenuItem>
-                </div>
-              )}
-            </Popover>
+          {/* A section's own add: a task typed in at its end (the phone: the add sheet, set to this section). */}
+          {isSection && canAdd && (
+            <button
+              type="button"
+              className="icon-btn hover-reveal group-add"
+              title="Add task to this section"
+              onClick={() => {
+                const base = { ...defaultsForView(view), ...group.patch };
+                if (isMobile) return openAddSheet(base);
+                setCollapsed(false);
+                setAdding(true);
+              }}
+            >
+              <Icon name="plus" size={isMobile ? 18 : 14} />
+            </button>
           )}
         </header>
       )}
       {!collapsed && group.tasks.map((t) => (t.ghostOf ? <GhostRow key={t.id} task={t} /> : <TaskRow key={t.id} task={t} showList={view.kind !== "list" || t.list_id !== view.id} />))}
-      {!collapsed && group.label && !group.tasks.length && <div className="group-empty">No tasks</div>}
+      {!collapsed && adding && <AddRow base={{ ...defaultsForView(view), ...group.patch }} onDone={() => setAdding(false)} />}
+      {!collapsed && group.label && !group.tasks.length && !adding && <div className="group-empty">No tasks</div>}
       {!collapsed && drop.line}
     </section>
   );
@@ -71,7 +118,7 @@ export function ListView({ view, groups, sectioned, sort }: { view: ViewRef; gro
       <div className="list-inner">
         {!completedView && !selecting && <AddBar base={defaultsForView(view)} />}
         {groups.map((g) =>
-          g.module ? <ModuleBlock key={g.key} group={g} layout="wide" /> : <GroupBlock key={g.key} group={g} view={view} sectioned={sectioned} sort={sort} reorder={!completedView} />,
+          g.module ? <ModuleBlock key={g.key} group={g} layout="wide" /> : <GroupBlock key={g.key} group={g} view={view} sectioned={sectioned} sort={sort} reorder={!completedView} canAdd={!completedView && !selecting} />,
         )}
         {!total && !groups.some((g) => g.label) && (
           <div className="empty">
@@ -80,9 +127,12 @@ export function ListView({ view, groups, sectioned, sort }: { view: ViewRef; gro
         )}
         {sectioned && !selecting &&
           (adding ? (
-            <div className="add-section">
+            // A new section: its header, its name being typed.
+            <div className="group-head add-section-head">
+              <span className="twist-spacer" />
               <InlineInput
-                placeholder="Section name"
+                className="inline-bare group-label"
+                placeholder="New section"
                 onCommit={(v) => {
                   void addSection((view as { id: string }).id, v);
                   setAdding(false);

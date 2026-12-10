@@ -17,7 +17,7 @@ import { hasLink } from "../lib/rich";
  * A draft belongs to the task it was started for: it saves through `save(thatTaskId, text)`
  * and is never shown or saved for another task (switching tasks saves it to its own first).
  */
-function useDraft(value: string, taskId: string, save: (id: string, v: string) => void) {
+export function useDraft(value: string, taskId: string, save: (id: string, v: string) => void) {
   // `base`: the task's text when the draft last matched it (a draft equal to it has nothing to save).
   const [draft, setDraft] = useState({ id: taskId, text: value, base: value });
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);

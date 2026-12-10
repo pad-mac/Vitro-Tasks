@@ -1,21 +1,27 @@
 // Modules: blocks in a list that take a section's place (lib/modules). In list
-// mode a module spreads across the width (its tiles in a grid); on a board it is
-// a column with its tiles stacked. The first module is the rotation: jobs that
-// come round every so often, done in turns. A list's Sections button orders and
-// renames its sections and modules, and adds new ones.
+// mode a module spreads across the width; on a board it is a column. The
+// rotation: jobs that come round every so often, done in turns (its tiles in a
+// grid, stacked in a column). The description: a text written in place. A
+// list's Sections button orders and renames its sections and modules, and adds
+// new ones.
 import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
-import { addDays, diffDays, formatDate, todayKey } from "../lib/dates";
-import { addMonthsKeepDay, configText, doneToday, dueState, dutiesOf, intervalText, MODULE_KINDS, nextMember, rotationConfig, turnOf } from "../lib/modules";
-import { haptic } from "../lib/platform";
+import { formatDate, todayKey } from "../lib/dates";
+import { descriptionConfig, descriptionText, doneToday, dueState, dutiesOf, intervalText, MODULE_KINDS, nextMember, rotationConfig, switchUnit, turnOf } from "../lib/modules";
+import { haptic, isMobile } from "../lib/platform";
 import type { Group } from "../lib/views";
 import type { Duty, DutyUnit, Section } from "../shared/schema";
 import { accountKey, useStore } from "../store";
+import { NotesEditor } from "./NotesEditor";
+import { useDraft } from "./TaskDetail";
 import { DateField, Icon, InlineInput, MenuItem, Popover, usePresence } from "./ui";
 
+type Layout = "wide" | "column";
+
 /** A module in a list (`layout` "wide") or as a board's column ("column"). */
-export function ModuleBlock({ group, layout }: { group: Group; layout: "wide" | "column" }) {
+export function ModuleBlock({ group, layout }: { group: Group; layout: Layout }) {
   const mod = group.module!;
   if (mod.kind === "rotation") return <RotationModule mod={mod} layout={layout} />;
+  if (mod.kind === "description") return <DescriptionModule mod={mod} layout={layout} />;
   // A kind this app does not know yet (from a newer one): its name, and nothing to break.
   return layout === "wide" ? (
     <section className="group module">
@@ -34,17 +40,13 @@ export function ModuleBlock({ group, layout }: { group: Group; layout: "wide" | 
   );
 }
 
-function RotationModule({ mod, layout }: { mod: Section; layout: "wide" | "column" }) {
-  const all = useStore((s) => s.duties);
-  const duties = useMemo(() => dutiesOf(all, mod.id), [all, mod.id]);
-  const members = useMemo(() => rotationConfig(mod).members, [mod]);
+/** What every module has: its head (name to rename, a count, its tools) over its body, as a list's block or a board's column. */
+function ModuleFrame({ mod, layout, count, jobs = 0, children }: { mod: Section; layout: Layout; count?: string; jobs?: number; children: React.ReactNode }) {
   const [collapsed, setCollapsed] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const updateSection = useStore((s) => s.updateSection);
   const openSetup = useStore((s) => s.openModuleSetup);
-  const today = todayKey();
-  // How many are due (today or overdue): the count beside the name.
-  const due = duties.filter((d) => d.due && d.due <= today && !doneToday(d, today)).length;
+  const reveal = layout === "wide" ? "hover-reveal" : "";
   const name = renaming ? (
     <InlineInput
       initial={mod.name}
@@ -61,52 +63,82 @@ function RotationModule({ mod, layout }: { mod: Section; layout: "wide" | "colum
   );
   const tools = (
     <>
-      <button type="button" className={`icon-btn ${layout === "wide" ? "hover-reveal" : ""}`} title="Set up" onClick={() => openSetup(mod.id)}>
-        <Icon name="settings" size={14} />
-      </button>
-      <ModuleMenu mod={mod} jobs={duties.length} onRename={() => setRenaming(true)} className={layout === "wide" ? "hover-reveal" : ""} />
+      {mod.kind === "rotation" && (
+        <button type="button" className={`icon-btn ${reveal}`} title="Set up" onClick={() => openSetup(mod.id)}>
+          <Icon name="settings" size={14} />
+        </button>
+      )}
+      <ModuleMenu mod={mod} jobs={jobs} onRename={() => setRenaming(true)} className={reveal} />
     </>
-  );
-  const body = duties.length ? (
-    <div className={`duty-grid ${layout === "column" ? "is-stacked" : ""}`}>
-      {duties.map((d) => (
-        <DutyTile key={d.id} duty={d} members={members} today={today} />
-      ))}
-    </div>
-  ) : (
-    <button type="button" className="module-empty" onClick={() => openSetup(mod.id)}>
-      <Icon name="repeat" size={16} />
-      <span>
-        <b>Set up {mod.name}</b>
-        <em>Jobs that come round every so often, done in turns.</em>
-      </span>
-    </button>
   );
   if (layout === "column")
     return (
-      <section className="column module-column">
+      <section className="column module-column" data-module={mod.id}>
         <header className="column-head">
           {name}
-          {due > 0 && <span className="count">{due} due</span>}
+          {count && <span className="count">{count}</span>}
           <span className="push" />
           {tools}
         </header>
-        <div className="column-body">{body}</div>
+        <div className="column-body">{children}</div>
       </section>
     );
   return (
-    <section className="group module">
+    <section className="group module" data-module={mod.id}>
       <header className="group-head">
         <button type="button" className={`twist ${collapsed ? "" : "is-open"}`} onClick={() => setCollapsed(!collapsed)} aria-label="Collapse module">
           <Icon name="chevron" size={12} />
         </button>
         {name}
-        <span className="count">{due > 0 ? `${due} due` : duties.length || ""}</span>
+        <span className="count">{count}</span>
         <span className="push" />
         {tools}
       </header>
-      {!collapsed && body}
+      {!collapsed && children}
     </section>
+  );
+}
+
+function RotationModule({ mod, layout }: { mod: Section; layout: Layout }) {
+  const all = useStore((s) => s.duties);
+  const duties = useMemo(() => dutiesOf(all, mod.id), [all, mod.id]);
+  const members = useMemo(() => rotationConfig(mod).members, [mod]);
+  const openSetup = useStore((s) => s.openModuleSetup);
+  const today = todayKey();
+  // How many are due (today or overdue): the count beside the name.
+  const due = duties.filter((d) => d.due && d.due <= today && !doneToday(d, today)).length;
+  const count = due > 0 ? `${due} due` : layout === "wide" && duties.length ? String(duties.length) : "";
+  return (
+    <ModuleFrame mod={mod} layout={layout} count={count} jobs={duties.length}>
+      {duties.length ? (
+        <div className={`duty-grid ${layout === "column" ? "is-stacked" : ""}`}>
+          {duties.map((d) => (
+            <DutyTile key={d.id} duty={d} members={members} today={today} />
+          ))}
+        </div>
+      ) : (
+        <button type="button" className="module-empty" onClick={() => openSetup(mod.id)}>
+          <Icon name="repeat" size={16} />
+          <span>
+            <b>Set up {mod.name}</b>
+            <em>Jobs that come round every so often, done in turns.</em>
+          </span>
+        </button>
+      )}
+    </ModuleFrame>
+  );
+}
+
+/** A text written in place, like a task's description (saved shortly after typing stops). */
+function DescriptionModule({ mod, layout }: { mod: Section; layout: Layout }) {
+  const updateSection = useStore((s) => s.updateSection);
+  const draft = useDraft(descriptionText(mod), mod.id, (id, v) => void updateSection(id, { config: descriptionConfig(v) }));
+  return (
+    <ModuleFrame mod={mod} layout={layout}>
+      <div className="module-text">
+        <NotesEditor draft={draft} className="module-notes" placeholder="Write here" />
+      </div>
+    </ModuleFrame>
   );
 }
 
@@ -118,7 +150,7 @@ function ModuleMenu({ mod, jobs, onRename, className }: { mod: Section; jobs: nu
     <Popover align="right" className={className} title="Module options" trigger={<span className="icon-btn"><Icon name="dots" size={14} /></span>}>
       {(close) => (
         <div className="menu">
-          <MenuItem onClick={() => { openSetup(mod.id); close(); }}><Icon name="settings" size={15} /> Set up</MenuItem>
+          {mod.kind === "rotation" && <MenuItem onClick={() => { openSetup(mod.id); close(); }}><Icon name="settings" size={15} /> Set up</MenuItem>}
           <MenuItem onClick={() => { onRename(); close(); }}><Icon name="edit" size={15} /> Rename</MenuItem>
           <div className="cm-sep" />
           {sure ? (
@@ -136,15 +168,6 @@ function ModuleMenu({ mod, jobs, onRename, className }: { mod: Section; jobs: nu
 
 /** A member's mark: the first letter. */
 const initials = (name: string) => (name.trim()[0] ?? "?").toUpperCase();
-
-/** How much of the interval has passed (0–1): the tile's thin bar. */
-function elapsed(duty: Duty, today: string): number {
-  if (!duty.due) return 0;
-  const n = Math.max(1, Math.round(duty.every) || 1);
-  const from = duty.last_done ?? (duty.unit === "month" ? addMonthsKeepDay(duty.due, -n) : addDays(duty.due, -(duty.unit === "week" ? 7 : 1) * n));
-  const span = Math.max(1, diffDays(from, duty.due));
-  return Math.max(0, Math.min(1, diffDays(from, today) / span));
-}
 
 function DutyTile({ duty, members, today }: { duty: Duty; members: string[]; today: string }) {
   const markDuty = useStore((s) => s.markDuty);
@@ -175,6 +198,9 @@ function DutyTile({ duty, members, today }: { duty: Duty; members: string[]; tod
           {status}
           <i className="duty-every"> · {after}</i>
         </span>
+      </div>
+      {/* Whose turn: in the middle of the room between the text and the check. */}
+      <div className="duty-mid">
         {members.length > 0 && (
           <Popover
             className="duty-who-pop"
@@ -182,7 +208,7 @@ function DutyTile({ duty, members, today }: { duty: Duty; members: string[]; tod
             trigger={
               <span className="duty-who">
                 <i className="member-avatar">{initials(turn)}</i>
-                <span>{done ? `${turn} next` : turn}</span>
+                <span className="duty-who-name">{done ? `${turn} next` : turn}</span>
               </span>
             }
           >
@@ -228,7 +254,6 @@ function DutyTile({ duty, members, today }: { duty: Duty; members: string[]; tod
       <button type="button" className={`duty-check ${done ? "is-done" : ""}`} aria-label={done ? "Take back" : `Done${turn ? ` by ${turn}` : ""}`} title={done ? "Take back" : `Done${turn ? ` by ${turn}` : ""}`} onClick={toggle}>
         <Icon name="check" size={15} />
       </button>
-      <i className="duty-bar" style={{ transform: `scaleX(${done ? 0 : elapsed(duty, today)})` }} />
     </div>
   );
 }
@@ -243,6 +268,8 @@ interface Draft {
   unit: DutyUnit;
   turn: string;
   due: string | null;
+  /** The days it had before weeks or months were picked (to go back to). */
+  prevDays?: number;
 }
 
 let draftKeys = 0;
@@ -322,6 +349,30 @@ function RotationSetup({ mod, closing, onClose }: { mod: Section; closing: boole
     setMembers(next);
   };
   const patch = (key: string, p: Partial<Draft>) => setDrafts(drafts.map((d) => (d.key === key ? { ...d, ...p } : d)));
+  const setEvery = (d: Draft, p: { every?: number; unit?: DutyUnit }) => patch(d.key, p.unit && p.unit !== d.unit ? switchUnit(d, p.unit) : p);
+  // The line being typed in stays in view: the sheet gets shorter when the keyboard comes (the phone).
+  const body = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = body.current;
+    if (!el) return;
+    let raf = 0;
+    const reveal = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const a = document.activeElement as HTMLElement | null;
+        if (a && el.contains(a) && a.matches("input, textarea")) (a.closest<HTMLElement>(".job-row") ?? a).scrollIntoView({ block: "nearest" });
+      });
+    };
+    el.addEventListener("focusin", reveal);
+    window.addEventListener("resize", reveal);
+    window.visualViewport?.addEventListener("resize", reveal);
+    return () => {
+      cancelAnimationFrame(raf);
+      el.removeEventListener("focusin", reveal);
+      window.removeEventListener("resize", reveal);
+      window.visualViewport?.removeEventListener("resize", reveal);
+    };
+  }, []);
   const addJob = () => {
     // A new job starts with whoever comes after the last job's turn, due today.
     const prev = drafts[drafts.length - 1];
@@ -360,7 +411,7 @@ function RotationSetup({ mod, closing, onClose }: { mod: Section; closing: boole
             Save
           </button>
         </header>
-        <div className="setup-body">
+        <div className="setup-body" ref={body}>
           <label className="setup-field">
             <span className="micro">Name</span>
             <input className="setup-input" value={name} placeholder="Rotation" onChange={(e) => setName(e.target.value)} />
@@ -463,7 +514,7 @@ function RotationSetup({ mod, closing, onClose }: { mod: Section; closing: boole
                           </span>
                         }
                       >
-                        {(close) => <IntervalMenu every={d.every} unit={d.unit} onChange={(p) => patch(d.key, p)} close={close} />}
+                        {(close) => <IntervalMenu every={d.every} unit={d.unit} onChange={(p) => setEvery(d, p)} close={close} />}
                       </Popover>
                       <DateField className="job-due" date={d.due} time={null} placeholder="Next due" icon="calendar" onChange={(date) => patch(d.key, { due: date })} clearLabel="Not planned" />
                       {members.length > 0 && (
@@ -569,6 +620,7 @@ function SectionsManager({ listId, close }: { listId: string; close: () => void 
   const [order, setOrder] = useState<string[] | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [sure, setSure] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
   const rows = order ? (order.map((id) => own.find((s) => s.id === id)).filter(Boolean) as Section[]) : own;
   const box = useRef<HTMLDivElement>(null);
   const drag = useRef<{ id: string; pointer: number } | null>(null);
@@ -613,6 +665,39 @@ function SectionsManager({ listId, close }: { listId: string; close: () => void 
     if (done && done.join() !== own.map((s) => s.id).join()) void reorderSections(listId, done);
   };
 
+  // Adding a module: its kind picked on a page of its own.
+  if (picking)
+    return (
+      <div className="menu sec-manager">
+        <div className="sec-pick-head">
+          <button type="button" className="icon-btn" aria-label="Back" onClick={() => setPicking(false)}>
+            <Icon name="back" size={15} />
+          </button>
+          <span>Add a module</span>
+        </div>
+        {MODULE_KINDS.map((k) => (
+          <MenuItem
+            key={k.kind}
+            onClick={() => {
+              void (async () => {
+                const s = await addSection(listId, k.defaultName, k.kind, k.config);
+                close();
+                if (k.kind === "rotation") return openSetup(s.id);
+                // A text: ready to write in (where a click can give it the keyboard).
+                if (!isMobile) requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-module="${s.id}"] .rich-editor`)?.focus());
+              })();
+            }}
+          >
+            <Icon name={k.icon} size={15} />
+            <span className="sec-add">
+              {k.name}
+              <em>{k.hint}</em>
+            </span>
+          </MenuItem>
+        ))}
+      </div>
+    );
+
   return (
     <div className="menu sec-manager">
       <span className="cm-label">Sections and modules</span>
@@ -628,7 +713,7 @@ function SectionsManager({ listId, close }: { listId: string; close: () => void 
                 </span>
                 {renaming === s.id ? (
                   <InlineInput
-                    className="sec-input"
+                    className="inline-bare sec-input"
                     initial={s.name}
                     onCommit={(v) => {
                       void updateSection(s.id, { name: v });
@@ -641,20 +726,26 @@ function SectionsManager({ listId, close }: { listId: string; close: () => void 
                     {s.name}
                   </button>
                 )}
-                {s.kind && (
-                  <button
-                    type="button"
-                    className="sec-kind"
-                    title="Set up"
-                    onClick={() => {
-                      openSetup(s.id);
-                      close();
-                    }}
-                  >
-                    <Icon name="repeat" size={12} />
-                    {kind?.name ?? "Module"}
-                  </button>
-                )}
+                {s.kind &&
+                  (s.kind === "rotation" ? (
+                    <button
+                      type="button"
+                      className="sec-kind is-action"
+                      title="Set up"
+                      onClick={() => {
+                        openSetup(s.id);
+                        close();
+                      }}
+                    >
+                      <Icon name={kind!.icon} size={12} />
+                      {kind!.name}
+                    </button>
+                  ) : (
+                    <span className="sec-kind">
+                      {kind && <Icon name={kind.icon} size={12} />}
+                      {kind?.name ?? "Module"}
+                    </span>
+                  ))}
                 {sure === s.id ? (
                   <button
                     type="button"
@@ -667,7 +758,7 @@ function SectionsManager({ listId, close }: { listId: string; close: () => void 
                     {s.kind ? (jobs ? `Delete, ${jobs} job${jobs === 1 ? "" : "s"}` : "Delete") : "Delete"}
                   </button>
                 ) : (
-                  <button type="button" className="icon-btn" title={s.kind ? "Delete module" : "Delete section (its tasks stay in the list)"} onClick={() => setSure(s.id)}>
+                  <button type="button" className="icon-btn sec-del" title={s.kind ? "Delete module" : "Delete section (its tasks stay in the list)"} onClick={() => setSure(s.id)}>
                     <Icon name="trash" size={14} />
                   </button>
                 )}
@@ -691,24 +782,12 @@ function SectionsManager({ listId, close }: { listId: string; close: () => void 
       >
         <Icon name="plus" size={15} /> Section
       </MenuItem>
-      {MODULE_KINDS.map((k) => (
-        <MenuItem
-          key={k.kind}
-          onClick={() => {
-            void (async () => {
-              const s = await addSection(listId, k.defaultName, k.kind, configText({ members: [] }));
-              close();
-              openSetup(s.id);
-            })();
-          }}
-        >
-          <Icon name="repeat" size={15} />
-          <span className="sec-add">
-            {k.name} module
-            <em>{k.hint}</em>
-          </span>
-        </MenuItem>
-      ))}
+      <MenuItem onClick={() => setPicking(true)}>
+        <Icon name="layers" size={15} /> Module
+        <span className="menu-next">
+          <Icon name="chevron" size={12} />
+        </span>
+      </MenuItem>
     </div>
   );
 }

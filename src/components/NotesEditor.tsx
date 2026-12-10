@@ -78,15 +78,60 @@ function restoreSelection(root: HTMLElement, s: { a: number; b: number } | null)
   sel?.addRange(r);
 }
 
-/** The editor's line elements in order (one per line once redrawn: blocks, list items, quote lines). */
-function lineElements(root: HTMLElement): HTMLElement[] {
-  const out: HTMLElement[] = [];
-  for (const el of root.children) {
-    if (!(el instanceof HTMLElement)) continue;
-    if (el.tagName === "UL" || el.tagName === "OL" || el.tagName === "BLOCKQUOTE") out.push(...([...el.children] as HTMLElement[]));
-    else out.push(el);
+// The selection through a redraw of the lines: two marks put into the text where it starts and
+// ends, carried along into the markdown and back, then taken out again. Unlike counting
+// characters, this keeps a caret on an empty line on that line (it has no text to count).
+const MARK_A = "\uE000";
+const MARK_B = "\uE001";
+
+/** Puts the marks in at the selection (one where it is a caret). */
+function markSelection(root: HTMLElement): boolean {
+  const sel = getSelection();
+  if (!sel || !sel.rangeCount) return false;
+  const r = sel.getRangeAt(0);
+  if (!root.contains(r.startContainer) || !root.contains(r.endContainer)) return false;
+  const start = r.cloneRange();
+  start.collapse(true);
+  if (!r.collapsed) {
+    const end = r.cloneRange();
+    end.collapse(false);
+    end.insertNode(document.createTextNode(MARK_B));
   }
-  return out;
+  start.insertNode(document.createTextNode(MARK_A));
+  return true;
+}
+
+/** Takes the marks out again and puts the selection where they were. */
+function takeMarks(root: HTMLElement): void {
+  const at: Partial<Record<string, [Node, number]>> = {};
+  for (const t of textNodes(root)) {
+    for (const m of [MARK_A, MARK_B]) {
+      const k = t.data.indexOf(m);
+      if (k < 0) continue;
+      t.deleteData(k, 1);
+      at[m] = [t, k];
+    }
+  }
+  // A text left empty goes; a line left with nothing keeps a break (its height, and a place for the caret).
+  for (const m of [MARK_A, MARK_B]) {
+    const t = at[m]?.[0];
+    if (!(t instanceof Text) || t.data || !t.parentNode) continue;
+    const parent = t.parentNode;
+    const i = [...parent.childNodes].indexOf(t);
+    for (const q of [MARK_A, MARK_B]) if (at[q]?.[0] === t) at[q] = [parent, i];
+    t.remove();
+    if (!parent.childNodes.length) parent.appendChild(document.createElement("br"));
+  }
+  const a = at[MARK_A];
+  const b = at[MARK_B] ?? a;
+  if (!a || !b) return;
+  const len = (n: Node) => (n instanceof Text ? n.length : n.childNodes.length);
+  const r = document.createRange();
+  r.setStart(a[0], Math.min(a[1], len(a[0])));
+  r.setEnd(b[0], Math.min(b[1], len(b[0])));
+  const sel = getSelection();
+  sel?.removeAllRanges();
+  sel?.addRange(r);
 }
 
 /** Numbered runs count up from their first item's number. */
@@ -199,39 +244,31 @@ export function NotesEditor({ draft, placeholder, className = "" }: { draft: Not
     draft.onChange({ target: { value: step.md } });
   };
 
-  /** Redraws the lines from their markdown (after a change of line kinds), keeping the selection. */
-  const redraw = (blocks: Block[]) => {
-    const el = ref.current;
-    if (!el) return;
-    const sel = saveSelection(el);
-    el.innerHTML = notesToHtml(renumber(blocks).map(blockLine).join("\n"));
-    restoreSelection(el, sel);
-    changed("format");
-  };
+  /** Tells the bars that the formatting changed (a caret's bold, say, changes no selection). */
+  const notify = () => ref.current?.dispatchEvent(new Event("formatchange"));
 
+  /** The lines the selection touches become `type` (the caret's line, also an empty one). */
   const setBlock = (type: BlockType) => {
     const el = ref.current;
-    if (!el) return;
-    // Lines as the editor has them now, drawn one element per line.
-    const sel = saveSelection(el);
+    if (!el || !markSelection(el)) return;
     const blocks = htmlToBlocks(el);
-    el.innerHTML = notesToHtml(blocks.map(blockLine).join("\n"));
-    restoreSelection(el, sel);
-    const range = getSelection()?.rangeCount ? getSelection()!.getRangeAt(0) : null;
-    const lines = lineElements(el);
-    const picked = lines
-      .map((l, k) => (range && (range.intersectsNode(l) || l.contains(range.startContainer)) ? k : -1))
-      .filter((k) => k >= 0 && k < blocks.length);
-    if (!picked.length) return;
+    const a = blocks.findIndex((b) => b.text.includes(MARK_A));
+    const z = Math.max(a, blocks.findIndex((b) => b.text.includes(MARK_B)));
+    if (a < 0) return takeMarks(el);
+    const picked = (k: number) => k >= a && k <= z;
     // Lists and quotes toggle off when every picked line is one already.
-    const off = (type === "ul" || type === "ol" || type === "quote") && picked.every((k) => blocks[k].type === type);
-    const next = blocks.map((b, k) => (picked.includes(k) ? { ...b, type: off ? "p" : type, n: type === "ol" && !off ? 1 : undefined } : b));
-    redraw(next);
+    const off = (type === "ul" || type === "ol" || type === "quote") && blocks.every((b, k) => !picked(k) || b.type === type);
+    const next = blocks.map((b, k) => (picked(k) ? { ...b, type: off ? "p" : type, n: type === "ol" && !off ? 1 : undefined } : b));
+    el.innerHTML = notesToHtml(renumber(next).map(blockLine).join("\n"));
+    takeMarks(el);
+    changed("format");
+    notify();
   };
 
   const inline = (cmd: "bold" | "italic" | "strikeThrough" | "underline") => {
     document.execCommand(cmd);
     changed("format");
+    notify();
   };
 
   const link = (href: string | null, range: Range | null) => {
@@ -244,6 +281,7 @@ export function NotesEditor({ draft, placeholder, className = "" }: { draft: Not
     if (href) document.execCommand("createLink", false, href);
     else document.execCommand("unlink");
     changed("format");
+    notify();
   };
 
   /** Takes a place out, with the zero-width space that held the caret beside it. */
@@ -275,7 +313,8 @@ export function NotesEditor({ draft, placeholder, className = "" }: { draft: Not
     if (pills.length) {
       for (const p of pills) p.replaceWith(document.createTextNode(p.textContent ?? ""));
       el.normalize();
-      return changed("format");
+      changed("format");
+      return notify();
     }
     const text = range.toString().replace(/\s+/g, " ").trim();
     if (!text) return;
@@ -298,6 +337,7 @@ export function NotesEditor({ draft, placeholder, className = "" }: { draft: Not
     sel.removeAllRanges();
     sel.addRange(r);
     changed("format");
+    notify();
   };
 
   // Native input events: undo and redo from the system (the Edit menu, iOS), and a place that a
@@ -594,6 +634,7 @@ function FormatBar({ editor, actions }: { editor: React.RefObject<HTMLDivElement
       onSel();
     };
     document.addEventListener("selectionchange", onSel);
+    el.addEventListener("formatchange", read);
     el.addEventListener("mousedown", down);
     document.addEventListener("mouseup", up);
     const hide = () => setAt(null);
@@ -601,6 +642,7 @@ function FormatBar({ editor, actions }: { editor: React.RefObject<HTMLDivElement
     return () => {
       clearTimeout(timer);
       document.removeEventListener("selectionchange", onSel);
+      el.removeEventListener("formatchange", read);
       el.removeEventListener("mousedown", down);
       document.removeEventListener("mouseup", up);
       window.removeEventListener("resize", hide);
@@ -647,9 +689,12 @@ function KeyboardBar({ editor, actions }: { editor: React.RefObject<HTMLDivEleme
     };
     onSel();
     document.addEventListener("selectionchange", onSel);
+    // A change made from the bar (bold for what is typed next) shows at once.
+    el.addEventListener("formatchange", onSel);
     return () => {
       cancelAnimationFrame(raf);
       document.removeEventListener("selectionchange", onSel);
+      el.removeEventListener("formatchange", onSel);
     };
   }, [editor]);
   const keep = { onMouseDown: (e: React.MouseEvent) => e.preventDefault(), onPointerDown: (e: React.PointerEvent) => e.preventDefault() };

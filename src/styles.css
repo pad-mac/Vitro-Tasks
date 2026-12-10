@@ -211,8 +211,8 @@ html.is-resizing, html.is-resizing * { cursor: col-resize !important; user-selec
 .twist.is-open { transform: rotate(90deg); }
 .twist:hover { color: var(--text); }
 .twist-spacer { width: 14px; flex: none; }
-.nav-new { cursor: default; }
-.nav-new:hover { background: none; }
+/* A new list: a list row (selected) whose name is being typed. */
+.nav-new, .nav-new:hover { cursor: text; background: var(--active); }
 
 .hover-reveal { opacity: 0; pointer-events: none; transition: opacity var(--fast); }
 *:hover > .hover-reveal, .hover-reveal:has(.is-open), .hover-reveal:focus-within { opacity: 1; pointer-events: auto; }
@@ -359,6 +359,12 @@ html.is-resizing, html.is-resizing * { cursor: col-resize !important; user-selec
 .swatch:hover { transform: scale(1.15); }
 .swatch.is-active { box-shadow: 0 0 0 2px var(--float), 0 0 0 3.5px var(--text); }
 .inline-input { flex: 1; min-width: 0; width: 100%; height: 26px; padding: 0 8px; background: var(--raised); border: 1px solid var(--focus); border-radius: 6px; }
+/* Typing a new name where the name will stand: the row's own font and place, no box. */
+.inline-input.inline-bare { height: 100%; padding: 0; background: none; border: 0; border-radius: 0; font: inherit; color: inherit; }
+.inline-bare::placeholder { color: var(--faint); }
+.inline-bare.group-label { font-weight: 600; font-size: calc(14.5px * var(--ts)); }
+.column-head .inline-bare.group-label { font-size: calc(15px * var(--ts)); }
+.is-mobile .inline-bare, .is-mobile .inline-bare.group-label { font-size: max(16px, 1em); }
 
 /* ---------- Links in task text ---------- */
 
@@ -430,6 +436,13 @@ html.is-resizing, html.is-resizing * { cursor: col-resize !important; user-selec
 .is-done .meta-date.is-overdue { color: var(--faint); }
 .empty { display: grid; place-items: center; padding: 80px 0; color: var(--faint); text-align: center; }
 .add-section { margin-top: 12px; }
+/* A new section: a section header whose name is being typed. */
+.add-section-head { margin-top: 4px; }
+/* A task being typed in at a section's end: a task row with an empty box. */
+.add-row, .add-row:hover { cursor: text; background: none; }
+.add-row .check:hover { transform: none; background: none; }
+.add-row:hover .task-main { border-bottom-color: var(--line-soft); }
+.add-row .inline-bare { height: 20px; line-height: 20px; }
 
 /* ---------- Board ---------- */
 
@@ -722,10 +735,13 @@ html.is-resizing-rows, html.is-resizing-rows * { cursor: ns-resize !important; u
 .rich-editor { position: relative; outline: 0; white-space: pre-wrap; overflow-wrap: anywhere; cursor: text; }
 .rich-editor.is-empty::before { content: attr(data-placeholder); position: absolute; left: 0; top: 0; color: var(--faint); pointer-events: none; }
 .m-task-sheet .rich-editor.is-empty::before { top: 2px; }
-.rich-editor h1, .rich-editor h2, .rich-editor h3 { font-weight: 650; letter-spacing: -0.01em; margin: 0; }
-.rich-editor h1 { font-size: 1.36em; line-height: 1.35; padding: 4px 0 2px; }
-.rich-editor h2 { font-size: 1.18em; line-height: 1.4; padding: 3px 0 1px; }
-.rich-editor h3 { font-size: 1.04em; line-height: 1.5; padding: 2px 0 0; }
+/* Headings look bold but are not bold text: the editing engines count 600 and up as bold
+   (the bar's B would show on in a heading, and pressing it would make the text thin). */
+.rich-editor h1, .rich-editor h2, .rich-editor h3 { font-weight: 590; letter-spacing: -0.01em; margin: 0; }
+.rich-editor h1 { font-size: 1.5em; line-height: 1.3; padding: 6px 0 2px; letter-spacing: -0.015em; }
+.rich-editor h2 { font-size: 1.27em; line-height: 1.35; padding: 4px 0 1px; }
+.rich-editor h3 { font-size: 1.1em; line-height: 1.45; padding: 2px 0 0; }
+.rich-editor h1 b, .rich-editor h2 b, .rich-editor h3 b, .rich-editor h1 strong, .rich-editor h2 strong, .rich-editor h3 strong { font-weight: 720; }
 .rich-editor ul, .rich-editor ol { margin: 0; padding-left: 1.45em; }
 .rich-editor ul { list-style: disc; }
 .rich-editor ol { list-style: decimal; }
@@ -1947,17 +1963,19 @@ html:not(.is-mobile) .ask-btn:hover { background: var(--active); }
 /* ---------- Modules (components/Modules.tsx) ---------- */
 
 /* A list's module spreads its tiles across the width; on a board they stack in its column. */
-.duty-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; padding: 2px 0 14px; }
+.duty-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; padding: 2px 0 14px; }
 .duty-grid.is-stacked { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 0; }
-.duty-tile { position: relative; overflow: hidden; display: flex; align-items: center; gap: 12px; padding: 12px; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); }
-.duty-text { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
-.duty-title { max-width: 100%; font-weight: 500; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+/* The text at the left, whose turn in the middle of the room that is left, the check at the right. */
+.duty-tile { position: relative; container-type: inline-size; display: flex; align-items: center; gap: 12px; padding: 12px; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); }
+.duty-text { flex: 0 1 auto; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.duty-mid { flex: 1 0 auto; display: flex; justify-content: center; }
+.duty-title { max-width: 100%; font-size: calc(15.5px * var(--ts)); font-weight: 500; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .duty-due { font-size: calc(12.5px * var(--ts)); color: var(--faint); }
 .duty-every { font-style: normal; color: var(--faint); font-weight: 400; }
 .duty-tile.tone-overdue .duty-due { color: var(--red); }
 .duty-tile.tone-today .duty-due { color: var(--text); font-weight: 500; }
 .duty-tile.tone-soon .duty-due { color: var(--muted); }
-.duty-who { display: inline-flex; align-items: center; gap: 6px; height: 24px; margin-top: 6px; padding: 0 9px 0 2px; border-radius: 12px; background: var(--hover); color: var(--muted); font-size: calc(12.5px * var(--ts)); transition: background var(--fast), color var(--fast); }
+.duty-who { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px 0 2px; border-radius: 12px; background: var(--hover); color: var(--muted); font-size: calc(12.5px * var(--ts)); transition: background var(--fast), color var(--fast); }
 .duty-who .member-avatar { width: 20px; height: 20px; font-size: calc(10.5px * var(--ts)); background: var(--raised); }
 .duty-who:hover, .pop-trigger.is-open > .duty-who { background: var(--active); color: var(--text); }
 /* The done button: round, like nothing else in a list, so it reads as the module's one action. */
@@ -1966,10 +1984,11 @@ html:not(.is-mobile) .ask-btn:hover { background: var(--active); }
 .duty-check:active { transform: scale(0.92); }
 .duty-tile.tone-overdue .duty-check, .duty-tile.tone-today .duty-check { border-color: var(--text); }
 .duty-check.is-done, .duty-check.is-done:hover { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
-/* How much of the interval has passed: a hairline along the tile's foot. */
-.duty-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--faint); opacity: 0.45; transform-origin: left; transition: transform 200ms cubic-bezier(0.2, 0, 0, 1); }
-.duty-tile.tone-today .duty-bar { background: var(--text); opacity: 0.55; }
-.duty-tile.tone-overdue .duty-bar { background: var(--red); opacity: 0.8; }
+/* A narrow tile (a board's column): whose turn shows as the mark alone. */
+@container (max-width: 299px) {
+  .duty-who-name { display: none; }
+  .duty-who { padding: 0 2px; }
+}
 .module-empty { display: flex; align-items: center; gap: 12px; width: 100%; margin: 2px 0 14px; padding: 12px; border: 1px dashed var(--line); border-radius: var(--r-lg); color: var(--muted); text-align: left; transition: border-color var(--fast), color var(--fast); }
 .module-empty:hover { border-color: var(--faint); color: var(--text); }
 .module-empty b { display: block; font-weight: 500; color: var(--text); }
@@ -1988,7 +2007,7 @@ html:not(.is-mobile) .ask-btn:hover { background: var(--active); }
 .setup-cancel { justify-self: start; height: 32px; padding: 0 12px; border-radius: var(--r); color: var(--muted); transition: background var(--fast), color var(--fast); }
 .setup-cancel:hover { background: var(--hover); color: var(--text); }
 .setup-save { justify-self: end; }
-.setup-body { overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 20px; padding: 20px 22px 22px; }
+.setup-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 20px; padding: 20px 22px 22px; }
 .setup-field { display: flex; flex-direction: column; gap: 8px; }
 .setup-input { width: 100%; height: 34px; padding: 0 10px; background: var(--field); border: 1.5px solid transparent; border-radius: var(--r); transition: border-color var(--fast); }
 .setup-input:focus { border-color: var(--text); }
@@ -2018,27 +2037,41 @@ html:not(.is-mobile) .ask-btn:hover { background: var(--active); }
 .interval-step input { width: 64px; height: 32px; border-radius: var(--r); background: var(--field); text-align: center; font-variant-numeric: tabular-nums; }
 .job-add { align-self: flex-start; }
 
-/* A list's sections and modules (the head's Sections button). */
+/* A list's sections and modules (the head's Sections button). One grid with the menu's own
+   items: the grips line up with their icons, the names with their labels. */
 .sec-manager { width: 300px; }
 .sec-rows { display: flex; flex-direction: column; gap: 2px; }
-.sec-row { display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 2px 4px 2px 2px; border-radius: 7px; background: var(--float); transition: background var(--fast), box-shadow var(--fast); }
+.sec-row { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 0 3px 0 10px; border-radius: 7px; background: var(--float); transition: background var(--fast), box-shadow var(--fast); }
 .sec-row.is-dragging { background: var(--raised); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12); position: relative; z-index: 1; }
-.sec-grip { display: grid; place-items: center; width: 24px; height: 28px; flex: none; color: var(--faint); cursor: grab; touch-action: none; border-radius: 6px; }
+/* The grip takes the room of a menu icon (15px), its hit area wider on both sides. */
+.sec-grip { display: grid; place-items: center; width: 27px; height: 28px; margin: 0 -6px; flex: none; color: var(--faint); cursor: grab; touch-action: none; border-radius: 6px; }
 .sec-grip .icon path { stroke-width: 2.2; }
 .sec-row.is-dragging .sec-grip { cursor: grabbing; color: var(--text); }
-.sec-name { flex: 1; min-width: 0; height: 28px; padding: 0 6px; border-radius: 6px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: background var(--fast); }
+/* The name's text where a menu item's label is; its grey reaches a little to the left. */
+.sec-name { flex: 1; min-width: 0; height: 28px; margin-left: -6px; padding: 0 6px; border-radius: 6px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: background var(--fast); }
 .sec-name:hover { background: var(--hover); }
-.sec-input { height: 28px; }
+.inline-input.inline-bare.sec-input { height: 28px; margin-left: -6px; padding: 0 6px; border-radius: 6px; background: var(--hover); }
 .sec-kind { display: inline-flex; align-items: center; gap: 5px; flex: none; height: 22px; padding: 0 8px; border-radius: 11px; background: var(--hover); color: var(--muted); font-size: calc(11.5px * var(--ts)); transition: background var(--fast), color var(--fast); }
-.sec-kind:hover { background: var(--active); color: var(--text); }
-.sec-none { padding: 4px 10px 6px; color: var(--faint); font-size: calc(13px * var(--ts)); }
-.sec-add { display: flex; flex-direction: column; line-height: 1.3; }
+.sec-kind.is-action:hover { background: var(--active); color: var(--text); }
+.sec-del { flex: none; }
+.sec-none { margin: 0; padding: 4px 10px 8px; color: var(--faint); font-size: calc(13px * var(--ts)); }
+.menu-next { display: grid; place-items: center; margin-left: auto; color: var(--faint); }
+/* The module picker: a page of the same menu, with a way back. */
+.sec-pick-head { display: flex; align-items: center; gap: 4px; height: 32px; margin-bottom: 2px; padding: 0 10px 0 2px; color: var(--muted); font-size: calc(12.5px * var(--ts)); }
+.sec-pick-head .icon-btn { width: 28px; height: 28px; border-radius: 7px; }
+.sec-add { display: flex; flex-direction: column; gap: 1px; line-height: 1.3; }
 .sec-add em { font-style: normal; color: var(--faint); font-size: calc(12px * var(--ts)); }
-.sec-manager .menu-item:has(.sec-add) { padding-block: 6px; }
+.sec-manager .menu-item:has(.sec-add) { padding-block: 7px; }
+
+/* A description module: the text in a card, written in place like a task's description. */
+.module-text { margin: 2px 0 14px; padding: 12px 14px; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); cursor: text; }
+.module-column .module-text { margin: 0; }
+.module-notes { min-height: calc(4 * 1.55em); line-height: 1.55; font-family: var(--font-notes, var(--font)); }
 
 /* Phone: tiles in one column, the setup as a full sheet, rows sized for fingers; no hover greys. */
 .is-mobile .duty-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .is-mobile .duty-tile { padding: 14px; }
+.is-mobile .duty-title { font-size: calc(17px * var(--ts)); }
 .is-mobile .duty-check { width: 36px; height: 36px; }
 .is-mobile .duty-check:hover { border-color: var(--faint); color: transparent; }
 .is-mobile .duty-tile.tone-overdue .duty-check:hover, .is-mobile .duty-tile.tone-today .duty-check:hover { border-color: var(--text); }
@@ -2046,7 +2079,8 @@ html:not(.is-mobile) .ask-btn:hover { background: var(--active); }
 .is-mobile .duty-who:hover { background: var(--hover); color: var(--muted); }
 .is-mobile .duty-who { height: 28px; padding-right: 11px; font-size: calc(13.5px * var(--ts)); }
 .is-mobile .module-empty:hover { border-color: var(--line); color: var(--muted); }
-.is-mobile .setup-layer { place-items: stretch; }
+/* The keyboard: over the page in the browser (--kb), so the sheet ends above it; the iOS app shortens the page itself. */
+.is-mobile .setup-layer { place-items: stretch; grid-template: minmax(0, 1fr) / minmax(0, 1fr); bottom: var(--kb, 0px); }
 .is-mobile .setup-scrim { display: none; }
 .is-mobile .setup { width: 100%; max-height: none; height: 100%; padding-top: env(safe-area-inset-top, 0px); border: 0; border-radius: 0; background: var(--bg); box-shadow: none; animation: sheet-in 240ms cubic-bezier(0.2, 0.9, 0.25, 1); }
 .is-mobile .setup-head { height: 56px; padding: 0 12px; }
@@ -2054,6 +2088,8 @@ html:not(.is-mobile) .ask-btn:hover { background: var(--active); }
 .is-mobile .setup-cancel:hover { background: none; color: var(--muted); }
 .is-mobile .setup-save { height: 36px; padding: 0 16px; border-radius: 18px; }
 .is-mobile .setup-body { padding: 18px 16px calc(env(safe-area-inset-bottom, 0px) + 28px); }
+.kb-up .setup-body { padding-bottom: 20px; }
+.setup-body input, .setup-body .job-row { scroll-margin: 16px; }
 .is-mobile .setup-input, .is-mobile .setup-select, .is-mobile .job-due .date-trigger, .is-mobile .job-remove { height: 40px; }
 .is-mobile .job-remove { width: 40px; }
 .is-mobile .member-chip { height: 32px; border-radius: 16px; }
@@ -2066,6 +2102,11 @@ html:not(.is-mobile) .ask-btn:hover { background: var(--active); }
 .is-mobile .chip-x:hover { background: none; color: var(--faint); }
 .is-mobile .sec-manager { width: min(320px, calc(100vw - 32px)); }
 .is-mobile .sec-row { min-height: 44px; }
-.is-mobile .sec-grip { width: 28px; height: 40px; }
-.is-mobile .sec-name { height: 36px; font-size: calc(16px * var(--ts)); }
+.is-mobile .sec-grip { width: 31px; height: 40px; margin: 0 -8px; }
+.is-mobile .sec-name, .is-mobile .inline-input.inline-bare.sec-input { height: 36px; font-size: calc(16px * var(--ts)); }
 .is-mobile .sec-name:hover { background: none; }
+.is-mobile .sec-kind.is-action:hover { background: var(--hover); color: var(--muted); }
+.is-mobile .sec-pick-head { height: 40px; }
+.is-mobile .sec-pick-head .icon-btn { width: 36px; height: 36px; }
+.is-mobile .module-text { padding: 14px 16px; }
+.is-mobile .module-notes { font-size: calc(15px * var(--ts)); }

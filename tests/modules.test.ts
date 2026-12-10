@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addInterval, doneBy, doneToday, dueState, dutiesOf, intervalText, nextMember, rotationConfig, turnOf, undoDone } from "../src/lib/modules";
+import { addInterval, descriptionConfig, descriptionText, doneBy, doneToday, dueState, dutiesOf, intervalText, MODULE_KINDS, nextMember, rotationConfig, switchUnit, turnOf, undoDone } from "../src/lib/modules";
 import { groupTasks, tasksForView, type Data } from "../src/lib/views";
 import type { Duty, List, Section, Task } from "../src/shared/schema";
 
@@ -64,9 +64,33 @@ describe("rotation", () => {
     expect(dueState({ due: null }, "2026-12-09").kind).toBe("none");
   });
 
+  it("starts weeks and months at one, and goes back to the days it had", () => {
+    const w = switchUnit({ every: 7, unit: "day" }, "week");
+    expect(w).toMatchObject({ every: 1, unit: "week", prevDays: 7 });
+    expect(switchUnit(w, "month")).toMatchObject({ every: 1, unit: "month", prevDays: 7 });
+    expect(switchUnit(w, "day")).toEqual({ every: 7, unit: "day", prevDays: undefined });
+    // Changed in between: as many days as it is now.
+    expect(switchUnit({ ...w, every: 2 }, "day")).toMatchObject({ every: 14, unit: "day" });
+    expect(switchUnit({ every: 2, unit: "month" }, "day")).toMatchObject({ every: 60, unit: "day" });
+    const same = { every: 3, unit: "day" as const };
+    expect(switchUnit(same, "day")).toBe(same);
+  });
+
   it("lists a module's jobs in order, without deleted ones", () => {
     const all = [duty({ id: "b", position: 2 }), duty({ id: "a", position: 1 }), duty({ id: "x", deleted: 1 }), duty({ id: "o", module_id: "m2" })];
     expect(dutiesOf(all, "m1").map((d) => d.id)).toEqual(["a", "b"]);
+  });
+});
+
+describe("description module", () => {
+  it("keeps its text in the config, and reads nothing from a broken or missing one", () => {
+    const config = descriptionConfig("# Flat\nKeys are under the **mat**.");
+    expect(descriptionText({ config })).toBe("# Flat\nKeys are under the **mat**.");
+    expect(descriptionText({ config: "{oops" })).toBe("");
+    expect(descriptionText({ config: JSON.stringify({ text: 3 }) })).toBe("");
+    expect(descriptionText({})).toBe("");
+    const kind = MODULE_KINDS.find((k) => k.kind === "description");
+    expect(kind && descriptionText({ config: kind.config })).toBe("");
   });
 });
 
@@ -76,7 +100,7 @@ describe("modules in a list's groups", () => {
     id, list_id: "home", section_id, parent_id: null, title: id, notes: "", priority: 0, status: 0, start_date: null, start_time: null, end_date: null, end_time: null,
     deadline_date: null, deadline_time: null, completed_at: null, position: 1, pinned: 0, created_at: 0, updated_at: 0, deleted: 0, repeat: null,
   });
-  const sec = (id: string, position: number, kind?: "rotation"): Section => ({ id, list_id: "home", name: id, position, updated_at: 0, deleted: 0, ...(kind ? { kind, config: "" } : {}) });
+  const sec = (id: string, position: number, kind?: "rotation" | "description"): Section => ({ id, list_id: "home", name: id, position, updated_at: 0, deleted: 0, ...(kind ? { kind, config: "" } : {}) });
   const view = { kind: "list" as const, id: "home" };
 
   it("take their place among the sections, with no tasks of their own", () => {
@@ -87,6 +111,12 @@ describe("modules in a list's groups", () => {
     expect(g[2].tasks).toEqual([]);
     // A task that points at a module (from elsewhere) is still shown, under No Section.
     expect(g[0].tasks.map((x) => x.id)).toEqual(["c"]);
+  });
+
+  it("a description module is placed like any module", () => {
+    const data: Data = { lists: [list], sections: [sec("s1", 1), sec("txt", 2, "description")], tasks: [t("a", "s1")] };
+    const g = groupTasks(tasksForView(view, data, false), { group_by: "section", sort_by: "manual" }, view, data);
+    expect(g.map((x) => [x.key, x.module?.kind ?? ""])).toEqual([["s1", ""], ["txt", "description"]]);
   });
 
   it("beside modules alone the list's tasks are its Tasks; a board keeps that column even when empty", () => {

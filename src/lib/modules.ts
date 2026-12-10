@@ -1,15 +1,29 @@
 // Modules: elements in a list that take a section's place (a section row with
-// a `kind`). The first is the rotation: jobs that come round every so often
-// (every 7 days, every 2 weeks, every month) and are done by its members in
-// turns. Whoever does a job, it is due again a full interval later, and the
-// turn goes to the next member after the one who did it.
+// a `kind`). The rotation: jobs that come round every so often (every 7 days,
+// every 2 weeks, every month) and are done by its members in turns. Whoever
+// does a job, it is due again a full interval later, and the turn goes to the
+// next member after the one who did it. The description: a text, written in
+// place (markdown, like a task's description), kept in the module's config.
 import { addDays, diffDays, fromKey, toKey } from "./dates";
 import type { Duty, DutyUnit, Section, SectionKind } from "../shared/schema";
 
 /** The kinds of modules there are, as offered in a list's Sections menu. */
-export const MODULE_KINDS: { kind: Exclude<SectionKind, "">; name: string; hint: string; defaultName: string }[] = [
-  { kind: "rotation", name: "Rotation", hint: "Recurring jobs, done in turns", defaultName: "Rotation" },
+export const MODULE_KINDS: { kind: Exclude<SectionKind, "">; name: string; hint: string; defaultName: string; icon: string; config: string }[] = [
+  { kind: "rotation", name: "Rotation", hint: "Recurring jobs, done in turns", defaultName: "Rotation", icon: "repeat", config: JSON.stringify({ members: [] }) },
+  { kind: "description", name: "Description", hint: "A text, written in place", defaultName: "Description", icon: "notes", config: JSON.stringify({ text: "" }) },
 ];
+
+/** A description module's text. */
+export function descriptionText(section: Pick<Section, "config">): string {
+  try {
+    const c = JSON.parse(section.config || "{}") as { text?: unknown };
+    return typeof c.text === "string" ? c.text : "";
+  } catch {
+    return "";
+  }
+}
+
+export const descriptionConfig = (text: string) => JSON.stringify({ text });
 
 export const isModule = (s: Pick<Section, "kind">): boolean => !!s.kind;
 
@@ -57,6 +71,18 @@ export function addInterval(key: string, every: number, unit: DutyUnit): string 
   const n = Math.max(1, Math.round(every) || 1);
   if (unit === "month") return addMonthsKeepDay(key, n);
   return addDays(key, unit === "week" ? n * 7 : n);
+}
+
+/** A job's interval after another unit is picked in the setup: weeks or months start at one (the days are
+ * kept, `prevDays`); back to days, those days again while the number was left at one, else as many days as it is. */
+export function switchUnit(
+  cur: { every: number; unit: DutyUnit; prevDays?: number },
+  unit: DutyUnit,
+): { every: number; unit: DutyUnit; prevDays?: number } {
+  if (unit === cur.unit) return cur;
+  const n = Math.max(1, Math.round(cur.every) || 1);
+  if (unit !== "day") return { every: 1, unit, prevDays: cur.unit === "day" ? n : cur.prevDays };
+  return { every: cur.prevDays && n === 1 ? cur.prevDays : n * (cur.unit === "week" ? 7 : 30), unit, prevDays: undefined };
 }
 
 export function intervalText(every: number, unit: DutyUnit): string {

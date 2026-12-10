@@ -3,6 +3,7 @@ import { SMART_VIEWS, childLists, countOpen, hiddenLists, listWithDescendants, t
 import { todayKey } from "../lib/dates";
 import { thisWeek } from "../lib/horizon";
 import type { List } from "../shared/schema";
+import { colorForNew, defaultPalette } from "../lib/palettes";
 import { hiddenSmartViews, useStore } from "../store";
 import { useDropTarget } from "./tasks";
 import { Icon, InlineInput, ServerMark } from "./ui";
@@ -275,15 +276,15 @@ export function Sidebar({ drawer = false, peek = false, closing = false, onSetti
         </button>
       </div>
       <div className="nav-group nav-lists" ref={listsBox}>
-        {childLists(lists, null).map((l) => (
-          <ListRow key={l.id} list={l} depth={0} counts={counts} reorder={reorder} />
-        ))}
-        {reorder.drop && !reorder.drop.into && <div className="drop-line nav-drop-line" style={{ transform: `translateY(${reorder.drop.y - 1}px)` }} />}
+        {/* A new list starts at the top, as a list row whose name is being typed (with the colour it gets). */}
         {adding && (
           <div className="nav-row nav-new">
-            <span className="twist-spacer" />
+            <span className="nav-dot">
+              <i className="dot" style={{ background: colorForNew(defaultPalette(settings), lists.length) }} />
+            </span>
             <InlineInput
-              placeholder="List name"
+              className="inline-bare"
+              placeholder="New list"
               onCommit={(v) => {
                 void addList(v).then((l) => setView({ kind: "list", id: l.id }));
                 setAdding(false);
@@ -292,6 +293,10 @@ export function Sidebar({ drawer = false, peek = false, closing = false, onSetti
             />
           </div>
         )}
+        {childLists(lists, null).map((l) => (
+          <ListRow key={l.id} list={l} depth={0} counts={counts} reorder={reorder} />
+        ))}
+        {reorder.drop && !reorder.drop.into && <div className="drop-line nav-drop-line" style={{ transform: `translateY(${reorder.drop.y - 1}px)` }} />}
         {!lists.length && !adding && (
           <button type="button" className="ghost-btn" onClick={() => setAdding(true)}>
             <Icon name="plus" size={14} /> Create your first list

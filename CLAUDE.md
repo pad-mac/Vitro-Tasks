@@ -84,6 +84,7 @@ The repo is `pad-mac/Vitro-Tasks` (public). Vitro Tasks is Patrick's own task an
 - A module is a `sections` row with `kind` (`"rotation"`) and `config` (JSON, `{members}`); views give it a group with `module` set and no tasks (`moduleGroup` in views.ts). Section pickers filter `!s.kind`; the timeline and the board's floating list leave modules out.
 - The rotation's jobs are the `duties` entity (`module_id`, `every`, `unit`, `turn`, `due`, `last_done`, `last_by`, `undo` = JSON of the state before the last done, so it can be taken back on any device). Done: due = done day + interval, turn = member after whoever did it.
 - Deleting a module or its list deletes its duties; moving a list to another server/space copies the duties with new ids (like tasks).
+- The `description` kind (0.25.0) keeps its text as markdown in `config` (`{text}`, `descriptionText`/`descriptionConfig`), written in place with `NotesEditor`. An app that doesn't know a kind shows the module as needing a newer version.
 
 **Server auto-update**
 - Every release publishes `ghcr.io/pad-mac/vitro-sync:latest` and `:<version>` (amd64 + arm64).

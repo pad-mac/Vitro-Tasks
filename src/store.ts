@@ -1473,7 +1473,8 @@ export const useStore = create<State>((set, get) => {
         name,
         color: colorForNew(defaultPalette(get().settings), lists.length),
         parent_id: parentId,
-        position: nextPos(lists),
+        // A new list goes to the top (where it is typed); a sublist after its siblings.
+        position: parentId ? nextPos(lists) : lists.filter((l) => !l.parent_id).reduce((m, l) => Math.min(m, l.position), 1) - 1,
         view_mode: "list",
         group_by: "section",
         sort_by: "manual",
