@@ -226,6 +226,10 @@ html.is-resizing, html.is-resizing * { cursor: col-resize !important; user-selec
 /* Split view: two panes of equal width, a hairline between them. */
 .split-pane { position: relative; border-left: 1px solid var(--line-soft); flex-basis: 0; }
 .main.is-split { flex-basis: 0; }
+/* A task dragged over from the other pane: anywhere on a pane of tasks, it takes on what the view stands for.
+   Shown after a moment, so crossing the gap between two groups does not flash it. */
+.main::after { content: ""; position: absolute; inset: 6px; z-index: 40; border-radius: 12px; box-shadow: inset 0 0 0 1.5px var(--focus); background: color-mix(in oklab, var(--hover) 60%, transparent); opacity: 0; pointer-events: none; transition: opacity var(--fast); }
+.main.is-drop-pane::after { opacity: 1; transition-delay: 70ms; }
 /* The divider: a wide grip on the pane's edge, a line where the pointer finds it. */
 .split-handle { position: absolute; left: -4px; top: 0; bottom: 0; z-index: 20; width: 8px; cursor: col-resize; touch-action: none; }
 .split-handle::after { content: ""; position: absolute; left: 3px; top: 0; bottom: 0; width: 2px; background: transparent; transition: background var(--fast); }
@@ -1678,6 +1682,8 @@ html:not(.is-mobile) .list-view { container: tasks / inline-size; }
 .m-bubble .list-inner { padding-top: 0; }
 .m-bubble .list-inner > .group:first-of-type { margin-top: 0; }
 .m-bubble .list-inner > .group:first-of-type > .task-row:first-of-type { padding-top: 8px; }
+/* Out of the bubble onto the view: the part of it above the bubble, framed like the bubble. */
+.is-mobile .main::after { top: calc(env(safe-area-inset-top, 0px) + 10px); left: 10px; right: 10px; bottom: calc(var(--bar-gap) + 58px + 34vh + 10px); border-radius: 22px; box-shadow: inset 0 0 0 2px color-mix(in oklab, var(--text) 30%, transparent); background: color-mix(in oklab, var(--active) 40%, transparent); }
 /* A task brought to the bubble from elsewhere: anywhere on it, it is sorted in there. */
 .m-bubble.is-drop { box-shadow: 0 10px 34px rgba(0, 0, 0, 0.16), inset 0 0 0 2px color-mix(in oklab, var(--text) 30%, transparent); background: color-mix(in oklab, var(--active) 40%, color-mix(in oklab, var(--float) 88%, transparent)); }
 /* With the bubble open, the views can scroll their last rows up above it. */
@@ -1962,6 +1968,8 @@ html:not(.is-mobile) .ask-btn:hover { background: var(--active); }
 .board-side-body.is-scrolled { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 14px); mask-image: linear-gradient(to bottom, transparent, #000 14px); }
 .side-group { position: relative; display: flex; flex-direction: column; gap: 2px; min-height: 36px; border-radius: var(--r-lg); transition: background var(--fast); }
 .side-group.is-drop { background: var(--hover); }
+.board-side::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1.5px var(--focus); opacity: 0; pointer-events: none; transition: opacity var(--fast); }
+.board-side.is-drop::after { opacity: 1; transition-delay: 70ms; }
 .side-group > .drop-line { left: 4px; right: 4px; }
 .side-group .lane-head .dot { flex: none; }
 

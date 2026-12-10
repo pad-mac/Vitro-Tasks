@@ -7,7 +7,7 @@ import { plainText } from "../lib/rich";
 import { matchList, parseQuick } from "../lib/quickparse";
 import { dateForRule } from "./RepeatPicker";
 import { describeRepeat } from "../lib/repeat";
-import { subtasksOf } from "../lib/views";
+import { defaultsForView, subtasksOf, type ViewRef } from "../lib/views";
 import { haptic, isMobile } from "../lib/platform";
 import type { Task } from "../shared/schema";
 import { anchorOf, useStore } from "../store";
@@ -25,6 +25,8 @@ export function ViewDot({ view }: { view: { kind: string; id?: string } }) {
 }
 
 let dragging: string | null = null;
+/** The pane a mouse drag started in (see usePaneDrop). */
+let dragFrom: Element | null = null;
 
 /** The task being dragged right now (drag-over events cannot read the payload). */
 export const draggedTask = () => dragging;
@@ -47,6 +49,7 @@ export function dragProps(taskId: string, payload = "") {
       e.dataTransfer.effectAllowed = "move";
       dragging = taskId;
       const el = e.currentTarget as HTMLElement;
+      dragFrom = el.closest("[data-pane]");
       // A block in the hour grid lands where its top edge is shown, not where the pointer is.
       const block = el.closest<HTMLElement>(".week-event");
       const r = block?.getBoundingClientRect();
@@ -55,6 +58,7 @@ export function dragProps(taskId: string, payload = "") {
     },
     onDragEnd: (e: DragEvent) => {
       dragging = null;
+      dragFrom = null;
       grab = { dy: 0, h: 0 };
       (e.currentTarget as HTMLElement).classList.remove("is-dragging");
       useStore.getState().setDropHint(null);
@@ -218,6 +222,64 @@ export function useReorderTarget(key: string, selector: string, onDrop: (taskId:
   // One line per group that glides to where the task would land.
   const line = enabled && hint && hint.y !== null ? <div className="drop-line" style={{ transform: `translateY(${hint.y}px)` }} /> : null;
   return { over: enabled && !!hint, line, props };
+}
+
+/**
+ * What a task brought from another pane takes on when it is dropped anywhere
+ * on a pane showing `view` (not into one of its groups): what the view stands
+ * for, as for a task added there (its list, Today, This Week, …). Null when
+ * that would change nothing, or the view stands for nothing (All, a calendar).
+ * A subtask keeps its parent's list; a repeating task keeps its date (This Week is not for it).
+ */
+export function paneDropPatch(id: string, view: ViewRef | null): Partial<Task> | null {
+  const task = view && useStore.getState().tasks.find((t) => t.id === id);
+  if (!task) return null;
+  const patch: Partial<Task> = {};
+  for (const [k, v] of Object.entries(defaultsForView(view))) {
+    if ((k === "list_id" && task.parent_id) || (k === "horizon" && task.repeat)) continue;
+    if (task[k as keyof Task] !== v) Object.assign(patch, { [k]: v });
+  }
+  return Object.keys(patch).length ? patch : null;
+}
+
+/**
+ * Makes a pane (the main view, a split's second pane, the board's list
+ * column) take a task dragged in from another pane anywhere on it, besides
+ * sorting it in exactly over one of its groups: the groups, days and panes
+ * inside it come first.
+ */
+export function usePaneDrop(view: ViewRef | null) {
+  const [over, setOver] = useState(false);
+  const takes = (e: DragEvent) => {
+    const id = draggedTask();
+    const pane = e.currentTarget;
+    if (!id || !dragFrom || dragFrom === pane || !e.dataTransfer.types.includes(DRAG_TYPE)) return null;
+    if (e.nativeEvent.defaultPrevented || (e.target as Element).closest?.("[data-pane]") !== pane) return null;
+    const patch = paneDropPatch(id, view);
+    return patch && { id, patch };
+  };
+  return {
+    over,
+    props: {
+      "data-pane": "",
+      onDragOver: (e: DragEvent) => {
+        if (!takes(e)) return setOver(false);
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
+        setOver(true);
+      },
+      onDragLeave: (e: DragEvent) => {
+        if (!(e.currentTarget as Node).contains(e.relatedTarget as Node)) setOver(false);
+      },
+      onDrop: (e: DragEvent) => {
+        const drop = takes(e);
+        setOver(false);
+        if (!drop) return;
+        e.preventDefault();
+        void useStore.getState().updateTask(drop.id, drop.patch);
+      },
+    },
+  };
 }
 
 /** Makes an element accept dropped tasks. Returns props plus whether a drag hovers. */

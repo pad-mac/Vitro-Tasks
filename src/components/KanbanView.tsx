@@ -4,7 +4,7 @@ import { SMART_VIEWS, computePrefs, defaultsForView, groupTasks, hiddenLists, or
 import { orderKey, parseRanks } from "../lib/order";
 import type { GroupBy, SortBy, Task } from "../shared/schema";
 import { anchorOf, useStore, viewKey, type TaskViewRef } from "../store";
-import { PaneKey, TaskMeta, ViewDot, dragProps, useCreateTask, useFold, useLeaving, useReorderTarget, useTaskMenu } from "./tasks";
+import { PaneKey, TaskMeta, ViewDot, dragProps, useCreateTask, useFold, useLeaving, usePaneDrop, useReorderTarget, useTaskMenu } from "./tasks";
 import { SMART_ICONS } from "./Sidebar";
 import { Check, Icon, InlineInput, MenuItem, Popover, Rich } from "./ui";
 import { firstLineOf } from "../lib/markdown";
@@ -293,9 +293,10 @@ function SideColumn() {
   }, [live, lists, sections, tasks, settings, prefs, lingering, showCompleted]);
   const count = groups.reduce((n, g) => n + g.tasks.length, 0);
   const same = (v: TaskViewRef) => v.kind === live.kind && v.id === live.id;
+  const drop = usePaneDrop(live);
   return (
     <PaneKey.Provider value="side">
-      <aside className="board-side" aria-label="List beside the days">
+      <aside className={`board-side ${drop.over ? "is-drop" : ""}`} aria-label="List beside the days" {...drop.props}>
         <header className="board-side-head">
           <Popover
             className="board-side-pick"

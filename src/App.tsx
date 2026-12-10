@@ -8,7 +8,7 @@ import { KanbanView } from "./components/KanbanView";
 import { ListView } from "./components/ListView";
 import { ListBubble, MobileAdd, MobileBar, MobileTaskSheet, useEdgeSwipe, useTouchGestures } from "./components/Mobile";
 import { SelectBar, SelectHead, UndoButton } from "./components/Select";
-import { PaneKey, ViewDot } from "./components/tasks";
+import { PaneKey, ViewDot, usePaneDrop } from "./components/tasks";
 import { setBackdrop } from "./lib/backdrop";
 import { watchPress } from "./lib/press";
 import { Settings } from "./components/Settings";
@@ -651,6 +651,9 @@ export function App() {
   const splitView = useStore((s) => s.splitView);
   // Each layer keeps its own split width.
   const splitRatio = useStore((s) => s.splitRatio[s.view.kind === "calendar" ? "calendar" : "tasks"]);
+  // A task dragged over from the other pane lands anywhere on a pane of tasks, not only in its groups.
+  const mainDrop = usePaneDrop(view.kind === "calendar" ? null : view);
+  const splitDrop = usePaneDrop(splits[view.kind === "calendar" ? "calendar" : "tasks"] === "tasks" ? splitView : null);
   // Which pane the pointer went down in (a task picked in the second one opens in a popup).
   useEffect(() => {
     if (isMobile) return;
@@ -815,14 +818,14 @@ export function App() {
       <div className="workspace" onMouseDown={onWorkspaceDown}>
         {taskLayer && !narrow && sidebarOpen && <Sidebar />}
         {taskLayer && !narrow && !sidebarOpen && !detached && <SidebarPeek />}
-        <main className={`main ${side ? "is-split" : ""}`} style={side ? { flexGrow: 1 - splitRatio } : undefined}>
+        <main className={`main ${side ? "is-split" : ""} ${mainDrop.over ? "is-drop-pane" : ""}`} style={side ? { flexGrow: 1 - splitRatio } : undefined} {...mainDrop.props}>
           {view.kind === "calendar" ? <CalendarView /> : <TaskViews view={view} />}
           <UndoButton />
         </main>
         {/* With a split, the side pane sits between the two panes. */}
         {pane && <TaskDetail key="pane" task={pane} variant="pane" />}
         {side && (
-          <section className="main split-pane" style={{ flexGrow: splitRatio }} aria-label={side === "calendar" ? "Calendar, split" : "Tasks, split"}>
+          <section className={`main split-pane ${splitDrop.over ? "is-drop-pane" : ""}`} style={{ flexGrow: splitRatio }} aria-label={side === "calendar" ? "Calendar, split" : "Tasks, split"} {...splitDrop.props}>
             <SplitHandle />
             <PaneKey.Provider value="split">{side === "calendar" ? <CalendarView key="split-cal" split /> : <TaskViews view={splitView} split />}</PaneKey.Provider>
           </section>

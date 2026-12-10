@@ -18,7 +18,7 @@ import { horizonLabel } from "../lib/horizon";
 import type { Task } from "../shared/schema";
 import { computePrefs, useStore, viewKey, type TaskViewRef } from "../store";
 import { SuggestList, useListSuggest } from "./ListSuggest";
-import { PaneKey, ViewDot, useCreateTask, type TouchDragDetail } from "./tasks";
+import { PaneKey, ViewDot, paneDropPatch, useCreateTask, type TouchDragDetail } from "./tasks";
 import { DayPicker, SpanPicker, useSheetGesture, type PropValues } from "./PhonePickers";
 import { TaskDetail } from "./TaskDetail";
 import { Flag, Icon, MenuItem, Popover, usePresence } from "./ui";
@@ -983,6 +983,17 @@ function dragCopy(copy: HTMLElement, id: string, from: { x: number; y: number },
       haptic("selection");
     }
   };
+  // The view behind the bubble as a whole, for a task taken out of the bubble that no group or day there takes.
+  let pane: HTMLElement | null = null;
+  const setPane = (el: HTMLElement | null) => {
+    if (el === pane) return;
+    pane?.classList.remove("is-drop-pane");
+    pane = el;
+    if (pane) {
+      pane.classList.add("is-drop-pane");
+      haptic("selection");
+    }
+  };
   let raf = 0;
   let done = false;
   let edgeAt = 0;
@@ -999,6 +1010,7 @@ function dragCopy(copy: HTMLElement, id: string, from: { x: number; y: number },
         useStore.getState().setDropHint(null);
       }
       setDay(null);
+      setPane(null);
       setBubble(overBubble);
       return;
     }
@@ -1013,6 +1025,7 @@ function dragCopy(copy: HTMLElement, id: string, from: { x: number; y: number },
           group = near;
           setDay(null);
         }
+        setPane(null);
         send("vitro:touchover", group);
         return;
       }
@@ -1025,11 +1038,27 @@ function dragCopy(copy: HTMLElement, id: string, from: { x: number; y: number },
         group = null;
         useStore.getState().setDropHint(null);
       }
+      setPane(null);
       setDay(dayEl);
       showAt();
       return;
     }
     if (under) setDay(null);
+    // Out of the bubble onto the view, but not on a group or a day (its header, an empty view):
+    // the view as a whole takes it. A group of the view just left keeps it across a gap beside it.
+    const main = !under && holdFromBubble ? at?.closest<HTMLElement>(".main") : null;
+    const r = main && group?.isConnected && main.contains(group) ? group.getBoundingClientRect() : null;
+    const beside = !!r && last.x > r.left - 14 && last.x < r.right + 14 && last.y > r.top - 14 && last.y < r.bottom + 14;
+    if (main && !beside && paneDropPatch(id, useStore.getState().view)) {
+      if (group) {
+        group = null;
+        useStore.getState().setDropHint(null);
+      }
+      setDay(null);
+      setPane(main);
+      return;
+    }
+    setPane(null);
     // Gaps between groups keep the last group, so its line does not blink; another
     // group takes over only once the finger is clearly inside it (no flicker on the border).
     if (under && under !== group) {
@@ -1083,6 +1112,7 @@ function dragCopy(copy: HTMLElement, id: string, from: { x: number; y: number },
     useStore.getState().setDropHint(null);
     setDay(null);
     setBubble(null);
+    setPane(null);
     marker.remove();
   };
   const end = (glide: boolean) => {
@@ -1125,7 +1155,9 @@ function dragCopy(copy: HTMLElement, id: string, from: { x: number; y: number },
       // Into the hours: at the time shown; into the week view's all-day row: all-day; onto a month's day: times kept.
       const minutes = day?.matches(".week-col") ? at : day?.closest(".week-allday") ? null : undefined;
       const week = day?.dataset.weeknum;
+      const patch = pane && paneDropPatch(id, useStore.getState().view);
       if (bubble) moveIntoBubble(id);
+      else if (patch) void useStore.getState().updateTask(id, patch);
       else if (week) void useStore.getState().updateTask(id, { horizon: `week:${week}` });
       else if (target) moveToDay(id, kind, target, minutes);
       else if (group) send("vitro:touchdrop", group);
