@@ -1974,7 +1974,7 @@ html:not(.is-mobile) .ask-btn:hover { background: var(--active); }
 .duty-tile { position: relative; display: flex; align-items: center; gap: 12px; padding: 12px; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); }
 .duty-text { flex: 0 1 auto; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
 /* The room between the text and the button: whose turn sits in its middle, with the name where it fits. */
-.duty-mid { flex: 1 1 0; min-width: 24px; display: flex; justify-content: center; }
+.duty-mid { flex: 1 1 0; min-width: 24px; display: flex; justify-content: center; container-type: inline-size; }
 .duty-mid > .pop, .duty-mid .pop-trigger { min-width: 0; max-width: 100%; }
 .duty-title { max-width: 100%; font-size: calc(15.5px * var(--ts)); font-weight: 500; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .duty-due { font-size: calc(12.5px * var(--ts)); color: var(--faint); }
@@ -1983,11 +1983,18 @@ html:not(.is-mobile) .ask-btn:hover { background: var(--active); }
 .duty-tile.tone-today .duty-due { color: var(--text); font-weight: 500; }
 .duty-tile.tone-soon .duty-due { color: var(--muted); }
 /* Whose turn: the mark, and the whole name beside it where the room allows. Where it does not, the name
-   wraps onto a second line, clipped away: the mark alone stays, centred (never a name cut short). The
-   name's pill runs on under the mark's round right side, in the same grey, so the two read as one pill. */
-.duty-who { display: flex; flex-wrap: wrap; justify-content: center; align-content: flex-start; min-width: 0; max-width: 100%; height: 24px; overflow: hidden; border-radius: 12px; color: var(--muted); font-size: calc(12.5px * var(--ts)); transition: color var(--fast); }
-.duty-who-mark { position: relative; z-index: 1; display: flex; align-items: center; height: 100%; padding: 0 2px; border-radius: inherit; background: var(--card-hover); transition: background var(--fast); }
-.duty-who-name { display: flex; align-items: center; height: 100%; margin-left: -12px; padding: 0 9px 0 18px; border-radius: 0 12px 12px 0; background: var(--card-hover); white-space: nowrap; transition: background var(--fast); }
+   wraps onto a second line, clipped away, and uncovers its copy underneath (-fade), which fills the room
+   and fades out at its end. With very little room (the query below), the mark alone, centred. The name's
+   pill runs on under the mark's round right side, in the same solid grey, so the two read as one pill. */
+.duty-who { position: relative; isolation: isolate; display: flex; flex-wrap: wrap; justify-content: flex-start; align-content: flex-start; min-width: 0; max-width: 100%; height: 24px; overflow: hidden; border-radius: 12px; color: var(--muted); font-size: calc(12.5px * var(--ts)); transition: color var(--fast); }
+.duty-who-mark { position: relative; z-index: 2; display: flex; align-items: center; height: 100%; padding: 0 2px; border-radius: inherit; background: var(--card-hover); transition: background var(--fast); }
+.duty-who-name { z-index: 1; display: flex; align-items: center; height: 100%; margin-left: -12px; padding: 0 9px 0 18px; border-radius: 0 12px 12px 0; background: var(--card-hover); white-space: nowrap; transition: background var(--fast); }
+.duty-who-fade { position: absolute; z-index: 0; top: 0; bottom: 0; left: 12px; right: 0; display: flex; align-items: center; padding: 0 4px 0 18px; border-radius: 0 12px 12px 0; background: var(--card-hover); transition: background var(--fast); }
+.duty-who-fade > span { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; -webkit-mask-image: linear-gradient(to left, transparent, #000 14px); mask-image: linear-gradient(to left, transparent, #000 14px); }
+@container (max-width: 59.98px) {
+  .duty-who-fade { display: none; }
+  .duty-who { justify-content: center; }
+}
 .duty-who .member-avatar { flex: none; width: 20px; height: 20px; font-size: calc(10.5px * var(--ts)); background: var(--raised); }
 .duty-who:hover, .pop-trigger.is-open > .duty-who { color: var(--text); }
 .duty-who:hover > span, .pop-trigger.is-open > .duty-who > span { background: var(--card-active); }
@@ -2090,6 +2097,13 @@ html:not(.is-mobile) .ask-btn:hover { background: var(--active); }
 .is-mobile .duty-who { height: 28px; border-radius: 14px; font-size: calc(13.5px * var(--ts)); }
 .is-mobile .duty-who-mark { padding: 0 4px; }
 .is-mobile .duty-who-name { margin-left: -14px; padding: 0 11px 0 20px; border-radius: 0 14px 14px 0; }
+.is-mobile .duty-who-fade { left: 14px; padding: 0 5px 0 20px; border-radius: 0 14px 14px 0; }
+.is-mobile .duty-who-fade > span { -webkit-mask-image: linear-gradient(to left, transparent, #000 16px); mask-image: linear-gradient(to left, transparent, #000 16px); }
+.is-mobile .duty-mid { min-width: 28px; }
+@container (max-width: 67.98px) {
+  .is-mobile .duty-who-fade { display: none; }
+  .is-mobile .duty-who { justify-content: center; }
+}
 .is-mobile .module-empty:hover { border-color: var(--line); color: var(--muted); }
 /* The keyboard: over the page in the browser (--kb), so the sheet ends above it; the iOS app shortens the page itself. */
 .is-mobile .setup-layer { place-items: stretch; grid-template: minmax(0, 1fr) / minmax(0, 1fr); bottom: var(--kb, 0px); }

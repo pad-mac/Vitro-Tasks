@@ -209,6 +209,7 @@ function DutyTile({ duty, members, today }: { duty: Duty; members: string[]; tod
               <span className="duty-who">
                 <span className="duty-who-mark"><i className="member-avatar">{initials(turn)}</i></span>
                 <span className="duty-who-name">{done ? `${turn} next` : turn}</span>
+                <span className="duty-who-fade" aria-hidden="true"><span>{done ? `${turn} next` : turn}</span></span>
               </span>
             }
           >
