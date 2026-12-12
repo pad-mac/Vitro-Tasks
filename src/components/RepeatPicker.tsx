@@ -3,13 +3,12 @@
 // (from the due date or from completion, every N days / weeks / months /
 // years, weekdays, days of the month or the nth weekday, and how it ends).
 import { useState } from "react";
-import { MONTHS_LONG, addDays, todayKey } from "../lib/dates";
+import { MONTHS_LONG, addDays } from "../lib/dates";
 import {
   DAY_LONG,
   DAY_SHORT,
   dateParts,
   describeRule,
-  firstDate,
   formatRule,
   newRule,
   ordinalWord,
@@ -21,18 +20,7 @@ import {
 } from "../lib/repeat";
 import { Icon } from "./ui";
 
-/**
- * Where a task's date goes when it gets a rule: a task without a date starts
- * on the first day the rule allows from today; one whose date the rule's own
- * days skip moves to the first day they allow.
- */
-export function dateForRule(repeat: string | null, date: string | null): string | null {
-  const rule = parseRule(repeat);
-  if (!rule) return date;
-  const own = rule.days.length || rule.monthDays.length || rule.nth !== null || rule.month !== null;
-  if (!date) return firstDate(rule, todayKey());
-  return own && !rule.fromDone ? firstDate(rule, date) : date;
-}
+export { dateForRule } from "../lib/repeat";
 
 /** Quick choices, then Custom; a set rule that is not one of them shows as a checked custom row. */
 export function RepeatMenu({

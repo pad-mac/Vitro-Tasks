@@ -12,8 +12,7 @@
 //              the app twice, from here and from the server, lands once.
 import { completionRows } from "../lib/complete";
 import { separateWhen } from "../lib/horizon";
-import { withLocation } from "../lib/markdown";
-import { matchList, parseQuick } from "../lib/quickparse";
+import { matchList, parseQuick, quickPatch } from "../lib/quickparse";
 import { computePrefs } from "../lib/views";
 import { buildSnapshot } from "../lib/widgets";
 import { ENTITY_NAMES, colNames, roundInts, withDefaults, type ChangeSet, type EntityName, type List, type Row, type Section, type SyncRequest, type SyncResponse, type Task } from "../shared/schema";
@@ -227,16 +226,9 @@ export function add(stateJson: string, pulledJson: string, changesJson: string, 
   if (!p.title) return "";
   const lists = w ? ([...w.rows.lists.values()] as unknown as (List & Origin)[]) : [];
   const tasks = w ? ([...w.rows.tasks.values()] as unknown as Task[]) : [];
+  const sections = w ? ([...w.rows.sections.values()] as unknown as Section[]) : [];
   const list = matchList(p.listQuery, lists) as (List & Origin) | null;
-  const patch: Partial<Task> = { title: p.title, notes: notes.trim() };
-  if (p.start_date) patch.start_date = p.start_date;
-  if (p.repeat) patch.repeat = p.repeat;
-  if (p.start_time) patch.start_time = p.start_time;
-  if (p.deadline_date) patch.deadline_date = p.deadline_date;
-  if (p.deadline_time) patch.deadline_time = p.deadline_time;
-  if (p.priority) patch.priority = p.priority;
-  if (p.location) patch.notes = withLocation(patch.notes, p.location);
-  if (list) patch.list_id = list.id;
+  const patch: Partial<Task> = quickPatch(p, { notes: notes.trim() }, lists, sections, today);
   const task = {
     id: uid(),
     list_id: null,

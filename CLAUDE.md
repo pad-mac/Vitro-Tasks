@@ -86,10 +86,23 @@ The repo is `pad-mac/Vitro-Tasks` (public). Vitro Tasks is Patrick's own task an
 - Deleting a module or its list deletes its duties; moving a list to another server/space copies the duties with new ids (like tasks).
 - The `description` kind (0.25.0) keeps its text as markdown in `config` (`{text}`, `descriptionText`/`descriptionConfig`), written in place with `NotesEditor`. An app that doesn't know a kind shows the module as needing a newer version.
 
+**Calendars (since 0.26.0)** (`server/src/feeds.ts`, `src/lib/ics.ts`, `src/lib/gcal.ts`, `components/Calendars.tsx`, `components/IcsAsk.tsx`)
+- The **server** keeps linked calendars in step, not the apps: tables `vitro_feeds` (one per linked calendar: owner, space, list, `kind` ics|google, source, tz, `pushed_seq`, `sync_token`, last_sync/last_error), `vitro_feed_items` (calendar key ↔ task id, with `src`/`mine` = the field values last seen from each side, for a field-level three-way merge), `vitro_feed_events` (Google events as stored), `vitro_google` (per owner `legacy` or `user:<id>`: email, refresh token, `broken`), `vitro_oauth_states`.
+- Feeds write tasks through the normal `sync()` path (`writeRows`), so they sync to every device like any change. ICS every 30 min, Google every 5 min; a sync with task changes `nudge`s the space's writable Google feeds (4 s later). Routes: `/v1/spaces/<id>/feeds`, `feeds/add|remove|sync`; `/v1/google`, `/v1/google/start|disconnect|calendars`, `GET /v1/google/callback` (no auth, state is single-use, 15 min).
+- Pull: entries match existing unlinked tasks by title + date + time before creating any (relinking adds no duplicates). On a conflict Google's newer `updated` wins, else the task. An entry gone from the calendar sends its task to the trash if it ended within 30 days; older ones only drop the mapping.
+- Push (Google): new open dated top-level tasks are POSTed, deleted ones DELETEd, changes PATCHed (`PUSHED_FIELDS`: title, notes, dates, times, repeat; status is not pushed). A series that moved on (done, or an occurrence deleted) keeps its first date at Google with EXDATEs; "only moved" sends nothing. `pushed_seq` stops before the first failed task. A 401 drops the cached access token and the round runs once more; a refused refresh marks `broken`, and the apps offer "Connect again" (same account keeps the links; another account unlinks them).
+- Google is configured by server env only: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `PUBLIC_URL` (redirect `${PUBLIC_URL}/v1/google/callback`). Never commit them. Tests override `GOOGLE_AUTH_URL`/`TOKEN_URL`/`REVOKE_URL`/`API_URL` (fake Google in `tests/feeds.test.ts`). ICS hosts must be public unless `VITRO_FEEDS_ALLOW_LOCAL=1`.
+- Task dates are floating local values: each feed stores the device zone it was linked from (`tz`).
+- `.ics` files: `importIcs`/`openIcsFile` in the store, the `IcsAsk` dialog picks the list. Windows registers `.ics` via `src-tauri/tauri.windows.conf.json` (`fileAssociations`, Windows-only so iOS is untouched); `lib.rs` reads file args at start and from the single-instance callback (`take_opened_files`, event `vitro:files`).
+
+**Quick add / titles** (`src/lib/quickparse.ts`): `p1` and `!1` are the **highest** priority (3) since 0.26.0; `! !! !!!` count up. "this week"/"next week" set the horizon. Editors parse only the words typed into a title since writing began (`typedPart`/`commitTitle` in TaskDetail). Weekday phrases depend on today's weekday: check new date phrases across all seven days.
+
+**Other clients** (Obsidian plugin etc.): `docs/clients.md` is the protocol guide (login with a device key, partial rows, `extra` fields, soft deletes). Keep it in step with schema/protocol changes.
+
 **Server auto-update**
 - Every release publishes `ghcr.io/pad-mac/vitro-sync:latest` and `:<version>` (amd64 + arm64).
 - The compose file runs it with watchtower (`nickfedor/watchtower`, label-enabled, polling every 900 s).
-- `/v1/health` returns `{ok, version, protocol, accounts}`.
+- `/v1/health` returns `{ok, version, protocol, accounts, calendars, google}`.
 - Don't build workarounds for old servers. Servers update themselves.
 
 **Database**

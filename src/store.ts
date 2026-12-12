@@ -38,6 +38,7 @@ import {
 import type { Duty, EntityName, List, Row, Section, SectionKind, Setting, SortBy, Task } from "./shared/schema";
 import { doneBy, rotationConfig, undoDone } from "./lib/modules";
 import { todayKey } from "./lib/dates";
+import { icsFileTasks } from "./lib/ics";
 import type { WidgetState } from "./widget/core";
 
 /**
@@ -334,6 +335,11 @@ interface State {
   exportCsv(): Promise<string>;
   importCsv(text: string): Promise<ImportResult>;
   importTickTick(text: string, includeCompleted: boolean): Promise<ImportResult>;
+  /** A calendar file's events and to-dos into a list (null: the inbox); what that list already has (same title, day and time) is left out. */
+  importIcs(text: string, listId: string | null): Promise<{ added: number; skipped: number }>;
+  /** A calendar file waiting for its list (picked in Settings, or opened with the app). */
+  icsFile: { name: string; text: string } | null;
+  openIcsFile(file: { name: string; text: string } | null): void;
   setView(view: ViewRef): void;
   select(id: string | null, anchor?: Anchor | null): void;
   openComposer(base: Partial<Task>, anchor: Anchor): void;
@@ -776,6 +782,7 @@ export const useStore = create<State>((set, get) => {
     composer: null,
     menu: null,
     askDelete: null,
+    icsFile: null,
     addPending: null,
     dropHint: null,
     renamingListId: null,
@@ -892,6 +899,60 @@ export const useStore = create<State>((set, get) => {
     async importCsv(text) {
       const data = readVitroCsv(text);
       return writeImport(data, "newer");
+    },
+
+    async importIcs(text, listId) {
+      const found = icsFileTasks(text, { today: todayKey(), now: Date.now() });
+      const key = (t: { title: string; start_date: string | null; start_time: string | null }) => `${t.title}\u0000${t.start_date ?? ""}\u0000${t.start_time ?? ""}`;
+      const have = new Set(get().tasks.filter((t) => t.list_id === listId && !t.parent_id && t.deleted === 0).map(key));
+      const now = Date.now();
+      let position = nextPos(get().tasks);
+      const origin = originFor("tasks", { list_id: listId });
+      const rows: Task[] = [];
+      let skipped = 0;
+      for (const f of found) {
+        if (have.has(key(f))) {
+          skipped++;
+          continue;
+        }
+        have.add(key(f));
+        rows.push({
+          id: uid(),
+          list_id: listId,
+          section_id: null,
+          parent_id: null,
+          title: f.title,
+          notes: f.notes,
+          priority: f.priority,
+          status: f.status,
+          start_date: f.start_date,
+          start_time: f.start_time,
+          end_date: f.end_date,
+          end_time: f.end_time,
+          deadline_date: null,
+          deadline_time: null,
+          completed_at: f.completed_at,
+          position: position++,
+          pinned: 0,
+          created_at: now,
+          updated_at: now,
+          deleted: 0,
+          repeat: f.repeat,
+          horizon: null,
+          origin,
+        } as Task);
+      }
+      for (const t of rows) await put(db, "tasks", t as unknown as Row);
+      if (rows.length) {
+        set({ tasks: [...get().tasks, ...rows] });
+        void announceChange();
+        scheduleSync(300);
+      }
+      return { added: rows.length, skipped };
+    },
+
+    openIcsFile(file) {
+      set({ icsFile: file });
     },
 
     async importTickTick(text, includeCompleted) {

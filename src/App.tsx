@@ -3,6 +3,7 @@ import { CalendarView, EditModeToggle } from "./components/CalendarView";
 import { ContextMenu } from "./components/ContextMenu";
 import { HoldMenu } from "./components/HoldMenu";
 import { DeleteAsk } from "./components/DeleteAsk";
+import { IcsAsk } from "./components/IcsAsk";
 import { ModuleSetup, SectionsButton } from "./components/Modules";
 import { KanbanView } from "./components/KanbanView";
 import { ListView } from "./components/ListView";
@@ -232,7 +233,7 @@ const TaskViews = memo(function TaskViews({ view, split = false }: { view: TaskV
     return (
       <>
         <SelectHead title={title} groups={groups} />
-        {mode === "list" && <ListView view={view} groups={groups} sectioned={sectioned} sort={prefs.sort_by} />}
+        {mode === "list" && <ListView view={view} groups={groups} sectioned={sectioned} sort={prefs.sort_by} timedTop={prefs.timed_top} />}
         {mode === "kanban" && <KanbanView view={view} groups={groups} sectioned={sectioned} sort={prefs.sort_by} groupBy={effectiveGroup} />}
         <SelectBar view={view} />
       </>
@@ -319,6 +320,11 @@ const TaskViews = memo(function TaskViews({ view, split = false }: { view: TaskV
                   <MenuItem onClick={() => { void setShowDetails(!showDetails); close(); }}>
                     <Icon name="notes" size={15} /> {showDetails ? "Hide Details" : "Show Details"}
                   </MenuItem>
+                  {view.kind === "smart" && view.id === "today" && mode === "list" && (
+                    <MenuItem onClick={() => { void setPrefs(view, { timed_top: !prefs.timed_top }); close(); }}>
+                      <Icon name="clock" size={15} /> {prefs.timed_top ? "Timed Tasks in the List" : "Timed Tasks on Top"}
+                    </MenuItem>
+                  )}
                   {canSelect && (
                     <MenuItem onClick={() => { setSelecting([]); close(); }}>
                       <Icon name="select" size={15} /> Select
@@ -342,7 +348,7 @@ const TaskViews = memo(function TaskViews({ view, split = false }: { view: TaskV
           </div>
         )}
       </header>
-      {mode === "list" && <ListView view={view} groups={groups} sectioned={sectioned} sort={completedView ? "created" : prefs.sort_by} />}
+      {mode === "list" && <ListView view={view} groups={groups} sectioned={sectioned} sort={completedView ? "created" : prefs.sort_by} timedTop={prefs.timed_top} />}
       {mode === "kanban" && <KanbanView view={view} groups={groups} sectioned={sectioned} sort={prefs.sort_by} groupBy={effectiveGroup} side={!split} />}
       {mode === "timeline" && <TimelineView view={view} groups={groups} sectioned={sectioned} />}
     </>
@@ -754,8 +760,8 @@ export function App() {
       }
       const combo = comboFromEvent(e);
       if (!combo) return;
-      const { shortcuts, askDelete } = useStore.getState();
-      if (askDelete) return;
+      const { shortcuts, askDelete, icsFile } = useStore.getState();
+      if (askDelete || icsFile) return;
       const action = (Object.keys(shortcuts) as ActionId[]).find((k) => shortcuts[k] === combo);
       // Menus and popups keep the keyboard, apart from shortcuts with a modifier, and the
       // selected task's own actions while its popup is all that is open.
@@ -851,6 +857,7 @@ export function App() {
       <Composer />
       <ContextMenu />
       <DeleteAsk />
+      <IcsAsk />
       <ModuleSetup />
       {settingsOpen && <Settings onClose={() => setSettingsOpen(false)} />}
       {isMobile && (

@@ -3,55 +3,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { SuggestList, useListSuggest } from "./components/ListSuggest";
 import { Icon } from "./components/ui";
 import { useCreateTask } from "./components/tasks";
-import { formatDateTime } from "./lib/dates";
 import { hideCurrentWindow, onEvent, requestOpenTask, setQuickAddHeight, showMainWindow } from "./lib/platform";
-import { matchList, parseQuick } from "./lib/quickparse";
-import { describeRepeat } from "./lib/repeat";
-import { PRIORITY_LABELS } from "./lib/views";
+import { parseQuick } from "./lib/quickparse";
+import { ParsedChips } from "./components/ParsedChips";
 import { useStore } from "./store";
 
 const BAR_H = 56;
 const FOOT_H = 34;
 const ROW_H = 34;
-
-/** What typed quick-add text turns into: list, date, deadline and priority. */
-/** `typedListOnly`: show the list only when the text names one (the phone's add sheet shows the list on its button). */
-export function ParsedChips({ value, typedListOnly }: { value: string; typedListOnly?: boolean }) {
-  const lists = useStore((s) => s.lists);
-  const parsed = useMemo(() => parseQuick(value), [value]);
-  const list = matchList(parsed.listQuery, lists);
-  return (
-    <span className="qa-chips">
-      {(!typedListOnly || parsed.listQuery) && (
-        <span className="qa-chip">
-          {list ? <i className="dot" style={{ background: list.color }} /> : <Icon name="inbox" size={12} />}
-          {list ? list.name : parsed.listQuery ? `no list “${parsed.listQuery}” → Inbox` : "Inbox"}
-        </span>
-      )}
-      {parsed.start_date && (
-        <span className="qa-chip">
-          <Icon name="calendar" size={12} /> {formatDateTime(parsed.start_date, parsed.start_time)}
-        </span>
-      )}
-      {parsed.repeat && (
-        <span className="qa-chip">
-          <Icon name="repeat" size={12} /> {describeRepeat(parsed.repeat, parsed.start_date)}
-        </span>
-      )}
-      {parsed.deadline_date && (
-        <span className="qa-chip is-deadline">
-          <Icon name="deadline" size={12} /> {formatDateTime(parsed.deadline_date, parsed.deadline_time)}
-        </span>
-      )}
-      {parsed.priority > 0 && <span className={`qa-chip p${parsed.priority}`}>{PRIORITY_LABELS[parsed.priority]}</span>}
-      {parsed.location && (
-        <span className="qa-chip">
-          <Icon name="place" size={12} /> {parsed.location}
-        </span>
-      )}
-    </span>
-  );
-}
 
 export function QuickAdd() {
   const ready = useStore((s) => s.ready);
@@ -135,7 +94,7 @@ export function QuickAdd() {
           ) : value.trim() ? (
             <ParsedChips value={value} />
           ) : (
-            <span className="qa-hint">tomorrow 14:00 · every mon · ^fri deadline · !high · #list · at Place · Ctrl+Enter adds and opens</span>
+            <span className="qa-hint">tomorrow 14:00 · next week · every mon · ^fri deadline · p1 · #list · at Place · Ctrl+Enter adds and opens</span>
           )}
         </div>
       )}

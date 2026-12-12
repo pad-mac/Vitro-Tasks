@@ -2,10 +2,8 @@
 import { createContext, useContext, useEffect, useRef, useState, type DragEvent, type MouseEvent } from "react";
 import { deadlineCountdown, formatDateTime, todayKey } from "../lib/dates";
 import { horizonLabel, horizonOverdue, horizonWeek } from "../lib/horizon";
-import { withLocation } from "../lib/markdown";
 import { plainText } from "../lib/rich";
-import { matchList, parseQuick } from "../lib/quickparse";
-import { dateForRule } from "./RepeatPicker";
+import { parseQuick, quickPatch } from "../lib/quickparse";
 import { describeRepeat } from "../lib/repeat";
 import { defaultsForView, subtasksOf, type ViewRef } from "../lib/views";
 import { haptic, isMobile } from "../lib/platform";
@@ -314,32 +312,11 @@ export function useDropTarget(onDropTask: (taskId: string, payload: string) => v
 export function useCreateTask() {
   const addTask = useStore((s) => s.addTask);
   const lists = useStore((s) => s.lists);
+  const sections = useStore((s) => s.sections);
   return (text: string, base: Partial<Task> = {}) => {
     const p = parseQuick(text);
     if (!p.title) return null;
-    const list = matchList(p.listQuery, lists);
-    const patch: Partial<Task> & { title: string } = { ...base, title: p.title };
-    // A bare time ("15:00") keeps the day the task is being added to; so does a
-    // typed repeat without a date (moved to the first day its rule allows).
-    if (p.start_date && !(p.dateImplied && base.start_date)) patch.start_date = p.start_date;
-    if (p.repeat) {
-      patch.repeat = p.repeat;
-      if (p.dateImplied && base.start_date) patch.start_date = dateForRule(p.repeat, base.start_date);
-    }
-    if (p.start_time) patch.start_time = p.start_time;
-    if (p.deadline_date) patch.deadline_date = p.deadline_date;
-    if (p.deadline_time) patch.deadline_time = p.deadline_time;
-    if (p.priority) patch.priority = p.priority;
-    // A typed place goes into the description as a location.
-    if (p.location) patch.notes = withLocation(base.notes, p.location);
-    if (list) {
-      patch.list_id = list.id;
-      if (base.list_id !== list.id) patch.section_id = null;
-    }
-    if (patch.end_date && (!patch.start_date || patch.end_date <= patch.start_date)) patch.end_date = null;
-    // A typed day wins over This Week of the view it is added in.
-    if (patch.start_date && patch.start_date !== base.start_date) patch.horizon = null;
-    return addTask(patch);
+    return addTask(quickPatch(p, base, lists, sections));
   };
 }
 
@@ -354,7 +331,7 @@ export function AddBar({ base, placeholder = "Add task" }: { base: Partial<Task>
       <input
         ref={input}
         value={value}
-        placeholder={`${placeholder}   ·   tomorrow 14:00   ^fri   !high   #list   at Place`}
+        placeholder={`${placeholder}   ·   tomorrow 14:00   next week   ^fri   p1   #list   at Place`}
         {...suggest.inputProps}
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={(e) => {
@@ -383,7 +360,7 @@ export function useTaskMenu(taskId: string, day?: string | null) {
 }
 
 /** Planned date, deadline and list badges for a task. */
-export function TaskMeta({ task, showList, dotList }: { task: Task; showList?: boolean; dotList?: boolean }) {
+export function TaskMeta({ task, showList, dotList, noDate }: { task: Task; showList?: boolean; dotList?: boolean; noDate?: boolean }) {
   const lists = useStore((s) => s.lists);
   const tasks = useStore((s) => s.tasks);
   const today = todayKey();
@@ -417,7 +394,7 @@ export function TaskMeta({ task, showList, dotList }: { task: Task; showList?: b
           {subs.filter((x) => x.status !== 0).length}/{subs.length}
         </span>
       )}
-      {task.start_date && (
+      {noDate ? repeat : task.start_date && (
         <span className={`meta-date ${open && task.start_date < today ? "is-overdue" : ""}`}>
           {formatDateTime(task.start_date, task.start_time, today)}
           {repeat}
@@ -462,7 +439,8 @@ export function useLeaving(task: Task, parent?: Task): boolean {
   return useStore((s) => !s.showCompleted && !!s.lingering[task.id] && (!parent || parent.status === 0 || !!s.lingering[parent.id]));
 }
 
-export function TaskRow({ task, showList, depth = 0, parent }: { task: Task; showList?: boolean; depth?: number; parent?: Task }) {
+/** `timed`: in Today's block of timed tasks, its time in front instead of the date behind. */
+export function TaskRow({ task, showList, depth = 0, parent, timed }: { task: Task; showList?: boolean; depth?: number; parent?: Task; timed?: boolean }) {
   const tasks = useStore((s) => s.tasks);
   const isSelected = useStore((s) => s.selectedId === task.id);
   const select = useStore((s) => s.select);
@@ -480,7 +458,7 @@ export function TaskRow({ task, showList, depth = 0, parent }: { task: Task; sho
   return (
     <>
       <div
-        className={`task-row p${task.priority} ${isSelected && !selecting ? "is-selected" : ""} ${task.status ? "is-done" : ""} ${leaving ? "is-leaving" : ""} ${picked ? "is-picked" : ""}`}
+        className={`task-row p${task.priority} ${timed ? "is-timed" : ""} ${isSelected && !selecting ? "is-selected" : ""} ${task.status ? "is-done" : ""} ${leaving ? "is-leaving" : ""} ${picked ? "is-picked" : ""}`}
         style={{ paddingLeft: 10 + depth * 26 }}
         data-id={task.id}
         data-depth={depth}
@@ -495,11 +473,17 @@ export function TaskRow({ task, showList, depth = 0, parent }: { task: Task; sho
         )}
         <span className="task-main">
           <span className="task-line">
+            {timed && task.start_time && (
+              <span className="task-time">
+                {task.start_time}
+                {task.end_time && !task.end_date && <em>{task.end_time}</em>}
+              </span>
+            )}
             <span className="task-title">
               {task.pinned ? <Icon name="pin" size={12} /> : null}
               {task.title ? <Rich text={task.title} /> : <span className="faint">Untitled</span>}
             </span>
-            <TaskMeta task={task} showList={showList} />
+            <TaskMeta task={task} showList={showList} noDate={timed} />
           </span>
           {showDetails && task.notes && <span className="task-notes"><Rich text={firstLineOf(task.notes)} format /></span>}
         </span>
@@ -534,7 +518,12 @@ export function GhostRow({ task }: { task: Task }) {
     <button type="button" className="ghost-row" onClick={() => select(real.id)}>
       <Icon name="repeat" size={14} />
       <span className="ghost-title">{plainText(task.title) || "Untitled"}</span>
-      <span className="ghost-meta">{describeRepeat(real.repeat, real.start_date ?? real.deadline_date)}</span>
+      {/* Its time, as every entry of the day shows it (untimed: how it repeats). */}
+      <span className="ghost-meta">
+        {task.start_time
+          ? `${task.start_time}${task.end_time && !task.end_date ? `–${task.end_time}` : ""}`
+          : describeRepeat(real.repeat, real.start_date ?? real.deadline_date)}
+      </span>
     </button>
   );
 }

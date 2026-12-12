@@ -1,10 +1,13 @@
 // Vitro Tasks sync server: Postgres, accounts with spaces (accounts.ts), and
 // one sync endpoint per space.
-// Config via environment: DATABASE_URL, VITRO_TOKEN, PORT (default 8787).
+// Config via environment: DATABASE_URL, VITRO_TOKEN, PORT (default 8787); for
+// Google Calendar also GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and PUBLIC_URL
+// (feeds.ts: calendars linked to lists).
 import http from "node:http";
 import pg from "pg";
 import * as acc from "./accounts";
 import { HttpError, MAIN_SPACE } from "./accounts";
+import * as feeds from "./feeds";
 import {
   ENTITY_NAMES,
   LOCAL_COLS,
@@ -27,6 +30,14 @@ const VERSION = process.env.VITRO_VERSION || "dev";
 /** Creates or upgrades every table (accounts, the main space as before, every other space). */
 export async function migrate(pool: pg.Pool): Promise<void> {
   await acc.migrateAll(pool);
+  await feeds.migrateFeeds(pool);
+}
+
+/** Rows written by the server itself (a linked calendar's entries), as a sync would write them. */
+export function writeRows(pool: pg.Pool): feeds.WriteRows {
+  return async (schema, rows) => {
+    await sync(pool, { since: Number.MAX_SAFE_INTEGER, changes: { tasks: rows } }, schema);
+  };
 }
 
 function validRow(row: Row): boolean {
@@ -140,9 +151,17 @@ async function json(req: http.IncomingMessage, limit?: number): Promise<Record<s
   return parsed as Record<string, unknown>;
 }
 
-const SPACE_PATH = /^\/v1\/spaces\/([A-Za-z0-9_-]{1,64})\/(sync|rename|members|members\/remove|members\/role)$/;
+const SPACE_PATH = /^\/v1\/spaces\/([A-Za-z0-9_-]{1,64})\/(sync|rename|members|members\/remove|members\/role|feeds|feeds\/add|feeds\/remove|feeds\/sync)$/;
 
-export function createServer(pool: pg.Pool, token: string): http.Server {
+export interface ServerOptions {
+  /** Google Calendar (null: not set up). */
+  google?: feeds.GoogleConfig | null;
+  /** The calendars' rounds (a space's tasks changed: its Google calendars soon get them). */
+  calendars?: { nudge(spaceId: string): void };
+}
+
+export function createServer(pool: pg.Pool, token: string, opts: ServerOptions = {}): http.Server {
+  const google = opts.google ?? null;
   return http.createServer(async (req, res) => {
     const cors = {
       "access-control-allow-origin": "*",
@@ -158,8 +177,14 @@ export function createServer(pool: pg.Pool, token: string): http.Server {
         res.writeHead(204, cors);
         return void res.end();
       }
-      const path = (req.url ?? "/").split("?")[0];
-      if (req.method === "GET" && path === "/v1/health") return send(200, { ok: true, version: VERSION, protocol: SYNC_PROTOCOL, accounts: true });
+      const [path, query = ""] = (req.url ?? "/").split("?");
+      if (req.method === "GET" && path === "/v1/health") return send(200, { ok: true, version: VERSION, protocol: SYNC_PROTOCOL, accounts: true, calendars: true, google: !!google });
+      // Google's redirect back after connecting (a browser tab: no token).
+      if (req.method === "GET" && path === "/v1/google/callback") {
+        const r = await feeds.googleCallback(pool, google, new URLSearchParams(query));
+        res.writeHead(r.status, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+        return void res.end(r.html);
+      }
       const post = req.method === "POST";
       const small = 64 * 1024;
       // Signing in needs no token.
@@ -175,14 +200,35 @@ export function createServer(pool: pg.Pool, token: string): http.Server {
       // The server's own token syncs the main space, as before accounts.
       if (post && path === "/v1/sync") {
         if (who.kind !== "legacy") throw new HttpError(400, "Name the space: POST /v1/spaces/<id>/sync");
-        return send(200, await sync(pool, (await json(req)) as unknown as SyncRequest));
+        const body = (await json(req)) as unknown as SyncRequest;
+        const out = await sync(pool, body);
+        if (body.changes?.tasks?.length) opts.calendars?.nudge(MAIN_SPACE);
+        return send(200, out);
       }
       const spacePath = SPACE_PATH.exec(path);
       if (post && spacePath) {
         const [, space, what] = spacePath;
         if (what === "sync") {
           const schema = await acc.spaceSchema(pool, who, space);
-          return send(200, await sync(pool, (await json(req)) as unknown as SyncRequest, schema));
+          const body = (await json(req)) as unknown as SyncRequest;
+          const out = await sync(pool, body, schema);
+          if (body.changes?.tasks?.length) opts.calendars?.nudge(space);
+          return send(200, out);
+        }
+        if (what.startsWith("feeds")) {
+          // Any member of the space sees and changes its linked calendars.
+          await acc.spaceSchema(pool, who, space);
+          const body = await json(req, small);
+          if (what === "feeds/add") {
+            const id = await feeds.addFeed(pool, google, who, space, body);
+            const row = (await pool.query<feeds.FeedRow>(`SELECT * FROM vitro_feeds WHERE id = $1`, [id])).rows[0];
+            if (row) await feeds.runOne(pool, google, writeRows(pool), row);
+          } else if (what === "feeds/remove") await feeds.removeFeed(pool, space, body);
+          else if (what === "feeds/sync") {
+            const rows = (await pool.query<feeds.FeedRow>(`SELECT * FROM vitro_feeds WHERE space_id = $1 AND ($2 = '' OR id = $2)`, [space, String(body.id ?? "")])).rows;
+            for (const row of rows) await feeds.runOne(pool, google, writeRows(pool), row);
+          }
+          return send(200, { feeds: await feeds.listFeeds(pool, space) });
         }
         const body = await json(req, small);
         if (what === "rename") await acc.renameSpace(pool, who, space, body);
@@ -192,6 +238,14 @@ export function createServer(pool: pg.Pool, token: string): http.Server {
         return send(200, { me: await acc.me(pool, who) });
       }
       if (req.method === "GET" && path === "/v1/me") return send(200, await acc.me(pool, who));
+      // The Google account calendars are linked through (a signed-in user's own; the server's token has one of its own).
+      if (req.method === "GET" && path === "/v1/google") return send(200, await feeds.googleStatus(pool, google, who));
+      if (req.method === "GET" && path === "/v1/google/calendars") return send(200, { calendars: await feeds.googleCalendars(pool, google, who) });
+      if (post && path === "/v1/google/start") return send(200, { url: await feeds.googleStart(pool, google, who) });
+      if (post && path === "/v1/google/disconnect") {
+        await feeds.googleDisconnect(pool, google, who);
+        return send(200, await feeds.googleStatus(pool, google, who));
+      }
       if (post) {
         if (path === "/v1/setup") {
           const r = await acc.setup(pool, who, await json(req, small));
@@ -231,7 +285,11 @@ async function main() {
   const pool = new pg.Pool({ connectionString: url });
   await migrate(pool);
   const port = Number(process.env.PORT ?? 8787);
-  createServer(pool, token).listen(port, () => console.log(`vitro sync server listening on :${port}`));
+  const google = feeds.googleConfig();
+  const calendars = feeds.startFeeds(pool, google, writeRows(pool));
+  createServer(pool, token, { google, calendars }).listen(port, () =>
+    console.log(`vitro sync server listening on :${port}${google ? " (Google Calendar set up)" : ""}`),
+  );
 }
 
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split(/[\\/]/).pop()!)) {

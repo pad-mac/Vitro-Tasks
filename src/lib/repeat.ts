@@ -9,7 +9,7 @@
 // All arithmetic is on whole day numbers (days since 1970-01-01), so finding
 // the occurrences in a calendar's few weeks never walks the series from its
 // start.
-import { MONTHS_LONG, pad } from "./dates";
+import { MONTHS_LONG, pad, todayKey } from "./dates";
 
 export type Freq = "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY";
 export const DAY_CODES = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"] as const;
@@ -303,6 +303,19 @@ export function firstDate(rule: Rule, from: string): string {
   const r = { ...rule, interval: 1 };
   for (let p = 0; p < 400; p++) for (const n of candidates(r, f, p)) if (n >= f) return keyOf(n);
   return from;
+}
+
+/**
+ * Where a task's date goes when it gets a rule: a task without a date starts
+ * on the first day the rule allows from today; one whose date the rule's own
+ * days skip moves to the first day they allow.
+ */
+export function dateForRule(repeat: string | null, date: string | null, today = todayKey()): string | null {
+  const rule = parseRule(repeat);
+  if (!rule) return date;
+  const own = rule.days.length || rule.monthDays.length || rule.nth !== null || rule.month !== null;
+  if (!date) return firstDate(rule, today);
+  return own && !rule.fromDone ? firstDate(rule, date) : date;
 }
 
 // ---------- Words ----------

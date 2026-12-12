@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { matchList, parseQuick, repeatSuggestions } from "../src/lib/quickparse";
+import { matchList, parseQuick, quickPatch, repeatSuggestions } from "../src/lib/quickparse";
 
 // Monday
 const TODAY = "2026-11-16";
@@ -147,13 +147,18 @@ describe("repeats in quick add", () => {
 });
 
 describe("priority shorthands", () => {
-  it("reads ! !! !!! and p1 p2 p3 as low, medium, high", () => {
+  it("reads ! !! !!! as low, medium, high and p1 p2 p3 as high, medium, low", () => {
     expect(parseQuick("Call ! ", "2026-11-16")).toMatchObject({ title: "Call", priority: 1 });
     expect(parseQuick("Call !!", "2026-11-16")).toMatchObject({ title: "Call", priority: 2 });
     expect(parseQuick("Call !!! tomorrow", "2026-11-16")).toMatchObject({ title: "Call", priority: 3, start_date: "2026-11-17" });
-    expect(parseQuick("Call p1", "2026-11-16").priority).toBe(1);
+    expect(parseQuick("Call p1", "2026-11-16").priority).toBe(3);
     expect(parseQuick("Call P2", "2026-11-16").priority).toBe(2);
-    expect(parseQuick("p3 Call", "2026-11-16")).toMatchObject({ title: "Call", priority: 3 });
+    expect(parseQuick("p3 Call", "2026-11-16")).toMatchObject({ title: "Call", priority: 1 });
+    expect(parseQuick("Call !1", "2026-11-16").priority).toBe(3);
+    expect(parseQuick("Call !3", "2026-11-16").priority).toBe(1);
+    expect(parseQuick("Call !hoch", "2026-11-16").priority).toBe(3);
+    expect(parseQuick("Call !niedrig", "2026-11-16").priority).toBe(1);
+    expect(parseQuick("Call !mittel", "2026-11-16").priority).toBe(2);
     expect(parseQuick("Wow!! great", "2026-11-16")).toMatchObject({ title: "Wow!! great", priority: 0 });
     expect(parseQuick("Read p4 and p12", "2026-11-16")).toMatchObject({ title: "Read p4 and p12", priority: 0 });
   });
@@ -180,5 +185,141 @@ describe("places in quick add", () => {
   it("takes '@' as a place in any case, and quotes as one place", () => {
     expect(q("Coffee @home fri")).toMatchObject({ title: "Coffee", location: "home", start_date: "2026-12-04" });
     expect(q('Dinner at "Zum Schwarzen Kameel" 20:00')).toMatchObject({ title: "Dinner", location: "Zum Schwarzen Kameel", start_time: "20:00" });
+  });
+});
+
+describe("more dates, times and spans", () => {
+  // Monday 2026-11-16, 10:15
+  const NOW = new Date(2026, 10, 16, 10, 15);
+  const q = (s: string) => parseQuick(s, TODAY, NOW);
+  it("reads weeks as horizons", () => {
+    expect(q("Plan trip this week")).toMatchObject({ title: "Plan trip", horizon: "week:2026-11-16", start_date: null });
+    expect(q("Plan trip next week")).toMatchObject({ title: "Plan trip", horizon: "week:2026-11-23", start_date: null });
+    expect(q("Steuer diese Woche")).toMatchObject({ title: "Steuer", horizon: "week:2026-11-16" });
+    expect(q("Steuer nächste Woche")).toMatchObject({ title: "Steuer", horizon: "week:2026-11-23" });
+    expect(q("Steuer in der nächsten Woche")).toMatchObject({ title: "Steuer", horizon: "week:2026-11-23" });
+    expect(q("Steuer kommende Woche !high")).toMatchObject({ title: "Steuer", horizon: "week:2026-11-23", priority: 3 });
+    // A day wins over a week; a repeat starts in the week.
+    expect(q("Call next week fri")).toMatchObject({ horizon: null, start_date: "2026-11-20" });
+    expect(q("Gym every wed next week")).toMatchObject({ title: "Gym", horizon: null, start_date: "2026-11-25" });
+  });
+  it("reads next / this weekday, weekends and relative words", () => {
+    expect(q("A next fri").start_date).toBe("2026-11-27");
+    expect(q("A this fri").start_date).toBe("2026-11-20");
+    expect(q("A this mon").start_date).toBe(TODAY);
+    expect(q("A nächsten Freitag").start_date).toBe("2026-11-27");
+    expect(q("A am Freitag")).toMatchObject({ title: "A", start_date: "2026-11-20" });
+    expect(q("A on fri")).toMatchObject({ title: "A", start_date: "2026-11-20" });
+    expect(q("A übermorgen").start_date).toBe("2026-11-18");
+    expect(q("A day after tomorrow")).toMatchObject({ title: "A", start_date: "2026-11-18" });
+    expect(q("A this weekend").start_date).toBe("2026-11-21");
+    expect(q("A next weekend").start_date).toBe("2026-11-28");
+    expect(q("A am Wochenende")).toMatchObject({ title: "A", start_date: "2026-11-21" });
+    expect(q("A next month").start_date).toBe("2026-12-01");
+    expect(q("A next year").start_date).toBe("2027-01-01");
+    expect(q("A end of month").start_date).toBe("2026-11-30");
+    expect(q("A eom").start_date).toBe("2026-11-30");
+    expect(q("A Monatsende").start_date).toBe("2026-11-30");
+    expect(q("A in a week").start_date).toBe("2026-11-23");
+    expect(q("A in einer Woche").start_date).toBe("2026-11-23");
+    expect(q("A in 3 Tagen").start_date).toBe("2026-11-19");
+    expect(q("A in 2 months").start_date).toBe("2027-01-16");
+    expect(q("A in 2 hours")).toMatchObject({ title: "A", start_date: TODAY, start_time: "12:15", dateImplied: false });
+    expect(q("A in 30 min")).toMatchObject({ start_time: "10:45" });
+    expect(q("Treffen Mo 14:00")).toMatchObject({ title: "Treffen", start_date: "2026-11-23", start_time: "14:00" });
+  });
+  it("reads month names in both orders and languages", () => {
+    expect(q("A 24 dec").start_date).toBe("2026-12-24");
+    expect(q("A dec 24").start_date).toBe("2026-12-24");
+    expect(q("A December 24th, 2027")).toMatchObject({ title: "A", start_date: "2027-12-24" });
+    expect(q("A 24. Dezember 2027")).toMatchObject({ title: "A", start_date: "2027-12-24" });
+    expect(q("A 3 jan").start_date).toBe("2027-01-03");
+    expect(q("A am 3. März").start_date).toBe("2027-03-03");
+    expect(q("A on the 20th").start_date).toBe("2026-11-20");
+    expect(q("A am 10.").start_date).toBe("2026-12-10");
+    expect(q("Call Jan tomorrow")).toMatchObject({ title: "Call Jan", start_date: "2026-11-17" });
+  });
+  it("reads times in many forms", () => {
+    expect(q("A 3pm").start_time).toBe("15:00");
+    expect(q("A 3:30 pm").start_time).toBe("15:30");
+    expect(q("A 12am").start_time).toBe("00:00");
+    expect(q("A 12pm").start_time).toBe("12:00");
+    expect(q("A 15 Uhr")).toMatchObject({ title: "A", start_time: "15:00" });
+    expect(q("A um 15.30 Uhr")).toMatchObject({ title: "A", start_time: "15:30" });
+    expect(q("A 15h").start_time).toBe("15:00");
+    expect(q("A at 9")).toMatchObject({ title: "A", start_time: "09:00" });
+    expect(q("A um 15")).toMatchObject({ title: "A", start_time: "15:00" });
+    expect(q("Lunch at noon")).toMatchObject({ title: "Lunch", start_time: "12:00" });
+    expect(q("A tomorrow at 3pm")).toMatchObject({ title: "A", start_date: "2026-11-17", start_time: "15:00" });
+  });
+  it("reads time spans and durations", () => {
+    expect(q("A 14:00-15:30")).toMatchObject({ title: "A", start_time: "14:00", end_time: "15:30" });
+    expect(q("A 2-4pm")).toMatchObject({ title: "A", start_time: "14:00", end_time: "16:00" });
+    expect(q("A 14 bis 16 Uhr")).toMatchObject({ title: "A", start_time: "14:00", end_time: "16:00" });
+    expect(q("A von 14 bis 16 Uhr")).toMatchObject({ title: "A", start_time: "14:00", end_time: "16:00" });
+    expect(q("A from 2 to 4pm")).toMatchObject({ title: "A", start_time: "14:00", end_time: "16:00" });
+    expect(q("A 14:00 to 15:00")).toMatchObject({ title: "A", start_time: "14:00", end_time: "15:00" });
+    expect(q("A fri 22:00-02:00")).toMatchObject({ start_date: "2026-11-20", end_date: "2026-11-21", end_time: "02:00" });
+    expect(q("A 14:00 for 90 min")).toMatchObject({ title: "A", start_time: "14:00", end_time: "15:30" });
+    expect(q("A for 2h at 9:00")).toMatchObject({ title: "A", start_time: "09:00", end_time: "11:00" });
+    expect(q("A 10:00 für eine halbe Stunde")).toMatchObject({ title: "A", end_time: "10:30" });
+    expect(q("Read for 2 hours")).toMatchObject({ title: "Read for 2 hours", start_time: null });
+    expect(q("Trip next weekend for 2 days")).toMatchObject({ title: "Trip", start_date: "2026-11-28", end_date: "2026-11-29" });
+    expect(q("Kur am 1.12. für 2 Wochen")).toMatchObject({ title: "Kur", start_date: "2026-12-01", end_date: "2026-12-14" });
+    expect(q("Stay for 3 days")).toMatchObject({ title: "Stay for 3 days", start_date: null });
+    expect(q("A 23:00 for 2h")).toMatchObject({ start_time: "23:00", end_time: "01:00", end_date: "2026-11-17" });
+  });
+  it("reads date spans and deadlines", () => {
+    expect(q("Holiday 24.12.-30.12.")).toMatchObject({ title: "Holiday", start_date: "2026-12-24", end_date: "2026-12-30" });
+    expect(q("Holiday 24.12. bis 30.12.")).toMatchObject({ title: "Holiday", start_date: "2026-12-24", end_date: "2026-12-30" });
+    expect(q("Trip fri to sun")).toMatchObject({ title: "Trip", start_date: "2026-11-20", end_date: "2026-11-22" });
+    // On a Saturday "sun" alone is tomorrow: as the end of a span it is the Sunday after the start.
+    expect(parseQuick("Trip fri to sun", "2026-11-21")).toMatchObject({ title: "Trip", start_date: "2026-11-27", end_date: "2026-11-29" });
+    expect(parseQuick("Trip Freitag bis Sonntag", "2026-11-22")).toMatchObject({ title: "Trip", start_date: "2026-11-27", end_date: "2026-11-29" });
+    expect(q("Report by fri")).toMatchObject({ title: "Report", deadline_date: "2026-11-20", start_date: null });
+    expect(q("Report bis Freitag")).toMatchObject({ title: "Report", deadline_date: "2026-11-20" });
+    expect(q("Report due 24.12. 12:00")).toMatchObject({ title: "Report", deadline_date: "2026-12-24", deadline_time: "12:00" });
+    expect(q("Report fällig am Montag")).toMatchObject({ title: "Report", deadline_date: "2026-11-23" });
+    expect(q("Report ^next fri")).toMatchObject({ title: "Report", deadline_date: "2026-11-27" });
+    expect(q("Report ^next week")).toMatchObject({ title: "Report", deadline_date: "2026-11-29", horizon: null });
+    expect(q("Report ^24 dec")).toMatchObject({ title: "Report", deadline_date: "2026-12-24" });
+  });
+  it("reads sections and repeat ends", () => {
+    expect(q("A #work/admin")).toMatchObject({ title: "A", listQuery: "work", sectionQuery: "admin" });
+    expect(q("A /admin")).toMatchObject({ title: "A", listQuery: null, sectionQuery: "admin" });
+    expect(q("Gym every mon until 31.12.")).toMatchObject({ title: "Gym", repeat: "FREQ=WEEKLY;INTERVAL=1;BYDAY=MO;UNTIL=20261231" });
+    expect(q("Pill daily 5 times")).toMatchObject({ title: "Pill", repeat: "FREQ=DAILY;INTERVAL=1;COUNT=5" });
+    expect(q("Gym jeden Montag 18:00 bis 31.12.")).toMatchObject({ title: "Gym", start_time: "18:00", repeat: "FREQ=WEEKLY;INTERVAL=1;BYDAY=MO;UNTIL=20261231" });
+  });
+  it("leaves ordinary words alone", () => {
+    for (const t of [
+      "Read 5 pages", "Pages 14-16", "Chapter 1-3", "Plan next steps", "This is it", "Plan the weekend", "Talk to Tom", "Call Tom",
+      "Read the march report", "May I ask", "Buy 2 apples", "Fix bug 3 in parser", "Deadline report", "Walk this morning",
+      "Thanks for the help", "Version 2.0", "Room 3.12", "Meet at 10 Downing Street", "Done by hand", "bis bald",
+    ]) {
+      const r = q(t);
+      expect([t, r.title, r.start_date, r.start_time, r.deadline_date, r.horizon, r.priority]).toEqual([t, t, null, null, null, null, 0]);
+    }
+  });
+});
+
+describe("quickPatch", () => {
+  const lists = [{ id: "L1", name: "Work" }, { id: "L2", name: "Home" }];
+  const sections = [{ id: "S1", list_id: "L1", name: "Admin" }, { id: "S2", list_id: "L2", name: "Admin" }];
+  const NOW = new Date(2026, 10, 16, 10, 15);
+  const qp = (s: string, base: Record<string, unknown> = {}) => quickPatch(parseQuick(s, TODAY, NOW), base, lists, sections, TODAY);
+  it("keeps a swept span's length when a time is typed", () => {
+    expect(qp("Meet 15:00", { start_date: "2026-11-18", start_time: "09:00", end_time: "10:30" })).toMatchObject({
+      title: "Meet", start_date: "2026-11-18", start_time: "15:00", end_time: "16:30",
+    });
+    expect(qp("Meet fri", { start_date: "2026-11-18", end_date: "2026-11-19" })).toMatchObject({ start_date: "2026-11-20", end_date: "2026-11-21" });
+  });
+  it("finds sections in the typed list, or the base's", () => {
+    expect(qp("A #home/admin")).toMatchObject({ list_id: "L2", section_id: "S2" });
+    expect(qp("A /admin", { list_id: "L1" })).toMatchObject({ list_id: "L1", section_id: "S1" });
+  });
+  it("puts a week in place of a day, and a day in place of a week", () => {
+    expect(qp("A next week", { start_date: TODAY, start_time: "09:00" })).toMatchObject({ horizon: "week:2026-11-23", start_date: null, start_time: null });
+    expect(qp("A fri", { horizon: "week:2026-11-16" })).toMatchObject({ horizon: null, start_date: "2026-11-20" });
   });
 });

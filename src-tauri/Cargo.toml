@@ -1,6 +1,6 @@
 [package]
 name = "vitro-tasks"
-version = "0.25.3"
+version = "0.26.0"
 description = "Vitro Tasks"
 edition = "2021"
 

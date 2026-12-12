@@ -1,0 +1,14 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "fileAssociations": [
+      {
+        "ext": ["ics"],
+        "name": "VitroTasks.ics",
+        "description": "Calendar file",
+        "mimeType": "text/calendar",
+        "role": "Viewer"
+      }
+    ]
+  }
+}

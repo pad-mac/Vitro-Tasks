@@ -9,6 +9,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts
 COPY src/shared ./src/shared
+COPY src/lib ./src/lib
 COPY server ./server
 RUN npm run server:build
 

@@ -150,8 +150,30 @@ void useStore
       const { checkUpdate } = useStore.getState();
       setTimeout(() => void checkUpdate(), 5000);
       setInterval(() => void checkUpdate(), 6 * 60 * 60 * 1000);
+      // Calendar files opened with the app (at its start, or while it runs): each asks for its list in turn.
+      void takeOpenedFiles();
     }
   });
+
+/** Calendar files (.ics) the desktop app was opened with: the page shows one at a time. */
+async function takeOpenedFiles() {
+  const { listen } = await import("@tauri-apps/api/event");
+  const { invoke } = await import("@tauri-apps/api/core");
+  const queue: { name: string; text: string }[] = [];
+  const next = () => {
+    const st = useStore.getState();
+    if (!st.icsFile && queue.length) st.openIcsFile(queue.shift()!);
+  };
+  useStore.subscribe((st, prev) => {
+    if (prev.icsFile && !st.icsFile) next();
+  });
+  const take = async () => {
+    queue.push(...(await invoke<{ name: string; text: string }[]>("take_opened_files").catch(() => [])));
+    next();
+  };
+  await listen("vitro:files", () => void take());
+  await take();
+}
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

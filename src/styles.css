@@ -419,6 +419,26 @@ html.is-resizing, html.is-resizing * { cursor: col-resize !important; user-selec
 .view-dot { width: 0.4em; height: 0.4em; margin-right: 0.36em; vertical-align: 0.16em; }
 .tone-overdue .group-label, .tone-overdue .lane-label { color: var(--text); }
 .group-empty { padding: 2px 30px 10px; color: var(--faint); font-size: calc(13px * var(--ts)); }
+/* Today's timed tasks on top: a compact block, the time in front. */
+/* The time column is as wide as its longest possible text, so the titles line up (with end times: "20:00 – 23:00"). */
+.timed-block { --tw: calc(37px * var(--ts)); margin-bottom: 6px; }
+.timed-block.has-ends { --tw: calc(87px * var(--ts)); }
+.timed-list { padding: 3px 0; border-radius: 12px; background: color-mix(in oklab, var(--hover) 55%, transparent); }
+.task-row.is-timed { padding-top: 6px; }
+.task-row.is-timed .check { margin-top: 1px; }
+.task-row.is-timed .task-line { align-items: baseline; }
+.task-row.is-timed .task-main { padding-bottom: 6px; border-bottom-color: transparent; }
+.task-time { flex: none; width: var(--tw); white-space: nowrap; color: var(--muted); font-size: calc(12.5px * var(--ts)); font-variant-numeric: tabular-nums; }
+.task-time em { font-style: normal; color: var(--faint); margin-left: 4px; }
+.task-time em::before { content: "–"; margin-right: 4px; }
+.is-mobile .timed-block { --tw: calc(42px * var(--ts)); }
+.is-mobile .timed-block.has-ends { --tw: calc(98px * var(--ts)); }
+.is-mobile .task-time { font-size: calc(14px * var(--ts)); }
+.is-mobile .task-row.is-timed { padding-top: 10px; }
+.is-mobile .task-row.is-timed .task-main { padding-bottom: 10px; }
+/* Narrow too: one line each (the title shortens). */
+.is-narrow .task-row.is-timed .task-line { flex-wrap: nowrap; }
+.is-narrow .task-row.is-timed .task-title { flex: 1 1 0; white-space: nowrap; }
 .task-row { position: relative; display: flex; align-items: flex-start; gap: 12px; padding: 9px 10px 0; border-radius: 10px; cursor: pointer; transition: background var(--fast); }
 .task-row .check { margin-top: 2px; }
 .task-row:hover { background: var(--hover); }
@@ -811,6 +831,8 @@ html.is-resizing-rows, html.is-resizing-rows * { cursor: ns-resize !important; u
 .date-trigger.is-ghost { border: 0; padding: 0 6px; border-radius: 6px; color: var(--muted); font-size: calc(14px * var(--ts)); }
 .date-trigger.is-ghost.is-empty { color: var(--faint); }
 .pop-trigger:hover .date-trigger.is-ghost { background: var(--hover); }
+.composer-chips { margin-top: 8px; font-size: calc(12px * var(--ts)); color: var(--muted); overflow: hidden; }
+.composer-chips .qa-chips { flex-wrap: wrap; }
 .composer-date { display: inline-flex; align-items: center; gap: 7px; font-size: calc(14px * var(--ts)); font-weight: 500; white-space: nowrap; overflow: hidden; }
 .date-pop { padding: 12px; width: 276px; }
 .quick-picks { display: flex; gap: 5px; margin-bottom: 10px; }
@@ -1056,6 +1078,8 @@ html:not(.is-mobile) .list-view { container: tasks / inline-size; }
 @container tasks (max-width: 480px) {
   .task-line { flex-wrap: wrap; row-gap: 2px; }
   .task-line .task-title { flex-basis: 100%; white-space: normal; }
+  .task-row.is-timed .task-line { flex-wrap: nowrap; }
+  .task-row.is-timed .task-line .task-title { flex: 1 1 0; white-space: nowrap; }
 }
 .is-narrow .kanban { padding: 0 10px 12px; gap: 10px; scroll-snap-type: x mandatory; scroll-padding: 0 10px; }
 .is-narrow .column { width: min(300px, calc(100vw - 20px)); scroll-snap-align: start; }
@@ -1824,6 +1848,33 @@ html.pin-h .app { height: var(--app-h); flex: none; }
 .seg-tabs button { height: 28px; padding: 0 14px; border-radius: 7px; color: var(--muted); font-size: calc(13px * var(--ts)); transition: background var(--fast), color var(--fast); }
 .seg-tabs button.is-active { background: var(--raised); color: var(--text); font-weight: 500; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08); }
 .is-mobile .space-open, .is-mobile .seg-tabs button { height: 38px; }
+
+/* ---------- Settings → Calendars: calendars linked to lists ---------- */
+.cal-space { display: flex; flex-direction: column; gap: 9px; }
+.cal-space + .cal-space { padding-top: 12px; border-top: 1px solid var(--line-soft); }
+.cal-space-name { font-weight: 600; font-size: calc(14px * var(--ts)); }
+.cal-feeds { display: flex; flex-direction: column; border: 1px solid var(--line-soft); border-radius: 10px; overflow: hidden; }
+.cal-feed { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 7px 8px 7px 12px; }
+.cal-feed + .cal-feed { border-top: 1px solid var(--line-soft); }
+.cal-feed > .icon { flex: none; color: var(--muted); }
+.cal-feed-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.cal-feed-name { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
+.cal-feed-name b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+.cal-arrow { flex: none; color: var(--faint); }
+.cal-feed-list { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+.cal-feed-meta { color: var(--faint); font-size: calc(12px * var(--ts)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cal-feed-meta.is-error { color: var(--red); white-space: normal; user-select: text; -webkit-user-select: text; }
+.cal-add .form-row .pop { justify-self: start; }
+.cal-add .font-trigger .dot { margin-right: 1px; }
+.cal-google-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--muted); }
+.cal-google-head b { color: var(--text); font-weight: 500; }
+.cal-google-list { display: flex; flex-direction: column; gap: 2px; max-height: 260px; overflow-y: auto; }
+.cal-google-row { display: flex; align-items: center; gap: 10px; min-height: 34px; }
+.cal-google-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cal-google-name em { color: var(--faint); font-style: normal; }
+.is-mobile .cal-feed { min-height: 54px; }
+.is-mobile .cal-feed .icon-btn { width: 34px; height: 34px; border-radius: 9px; }
+.is-mobile .cal-google-row { min-height: 42px; }
 .is-mobile .account-tabs .chip-btn { height: 34px; padding: 0 14px; border-radius: 17px; font-size: calc(13.5px * var(--ts)); }
 .is-mobile .btn.btn-small { height: 32px; padding: 0 12px; }
 
@@ -1948,6 +1999,10 @@ html:not(.is-mobile) .ask-btn:hover { background: var(--active); }
 .ask-btn.is-danger { color: var(--red); }
 .ask-btn.is-quiet { background: none; color: var(--muted); }
 .ask-layer.is-closing { pointer-events: none; opacity: 0; transition: opacity 110ms; }
+.ask-text.is-error { color: var(--red); }
+/* A calendar file's list: the chooser sits flush in the dialog. */
+.ics-ask .list-chooser { padding: 0; min-width: 0; max-width: none; margin-bottom: 4px; }
+.ics-ask .lc-list { max-height: min(300px, 44vh); }
 /* Phone: the choice sits low, within the thumb's reach, with bigger buttons. */
 .is-mobile .ask-layer { place-items: end center; padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 16px); }
 .is-mobile .ask { width: calc(100vw - 24px); border-radius: 22px; padding: 18px 14px 12px; }
@@ -1955,6 +2010,7 @@ html:not(.is-mobile) .ask-btn:hover { background: var(--active); }
 .is-mobile .ask-text { font-size: calc(14px * var(--ts)); padding: 0 4px; }
 .is-mobile .ask-btn { height: 48px; border-radius: 14px; font-size: calc(16px * var(--ts)); }
 .is-mobile .ask-btn.is-pressed, .is-mobile .ask-btn:active { background: var(--active); }
+.is-mobile .ics-ask .lc-row { min-height: 42px; padding-block: 0; }
 
 /* ---------- Next 7 Days: the list floating at the board's right ---------- */
 .kanban-wrap.has-side > .kanban::after { content: ""; flex: none; width: 308px; height: 1px; }
@@ -1978,15 +2034,16 @@ html:not(.is-mobile) .ask-btn:hover { background: var(--active); }
 /* A list's module spreads its tiles across the width; on a board they stack in its column. */
 .duty-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; padding: 2px 0 14px; }
 .duty-grid.is-stacked { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 0; }
-/* The text at the left, whose turn in the middle of the room that is left, the check at the right. */
+/* The text at the left in a column of the same share in every tile, whose turn right after it (so the
+   names of all tiles start at the same point), the check at the right. */
 .duty-tile { position: relative; display: flex; align-items: center; gap: 12px; padding: 12px; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); }
-.duty-text { flex: 0 1 auto; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
-/* The room between the text and the button: whose turn sits in its middle, with the name where it fits. */
-.duty-mid { flex: 1 1 0; min-width: 24px; display: flex; justify-content: center; container-type: inline-size; }
+.duty-text { flex: 0 0 56%; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+/* The room between the text and the button: whose turn at its start, with the name where it fits. */
+.duty-mid { flex: 1 1 0; min-width: 24px; display: flex; justify-content: flex-start; container-type: inline-size; }
 .duty-mid > .pop, .duty-mid .pop-trigger { min-width: 0; max-width: 100%; }
 .duty-title { max-width: 100%; font-size: calc(15.5px * var(--ts)); font-weight: 500; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .duty-due { font-size: calc(12.5px * var(--ts)); color: var(--faint); }
-.duty-every { font-style: normal; color: var(--faint); font-weight: 400; }
+.duty-every { white-space: nowrap; font-style: normal; color: var(--faint); font-weight: 400; }
 .duty-tile.tone-overdue .duty-due { color: var(--red); }
 .duty-tile.tone-today .duty-due { color: var(--text); font-weight: 500; }
 .duty-tile.tone-soon .duty-due { color: var(--muted); }

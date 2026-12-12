@@ -6,13 +6,13 @@ import { haptic, isMobile } from "../lib/platform";
 import { hasNative } from "../lib/native";
 import { setBackdropRising } from "../lib/backdrop";
 import { holdMenu, hideTask, taskRect } from "./HoldMenu";
-import { parseQuick } from "../lib/quickparse";
+import { hasTokens, parseQuick } from "../lib/quickparse";
 import { isTyping } from "../lib/shortcuts";
 import { PRIORITY_LABELS, SMART_VIEWS, defaultsForView, groupTasks, hiddenLists, orderedLists, tasksForView, viewTitle } from "../lib/views";
 import { orderKey, parseRanks } from "../lib/order";
 import { ListView } from "./ListView";
 import { SMART_ICONS } from "./Sidebar";
-import { ParsedChips } from "../QuickAdd";
+import { ParsedChips } from "./ParsedChips";
 import { addDays, diffDays, formatDateTime, minutesOf, todayKey } from "../lib/dates";
 import { horizonLabel } from "../lib/horizon";
 import type { Task } from "../shared/schema";
@@ -162,7 +162,7 @@ export function MobileAdd({
   const suggest = useListSuggest(value, setValue, inputRef as RefObject<HTMLInputElement>, { lists: false });
   const parsed = parseQuick(value);
   const title = parsed.title;
-  const typed = !!(parsed.start_date || parsed.deadline_date || parsed.priority || parsed.listQuery || parsed.repeat || parsed.location);
+  const typed = hasTokens(parsed);
   useEffect(() => {
     openAddImpl = onOpen;
     return () => {
@@ -1334,7 +1334,7 @@ function BubbleBody() {
         </button>
       </header>
       <PaneKey.Provider value="bubble">
-        <ListView view={view} groups={groups} sectioned={view.kind === "list" && prefs.group_by === "section"} sort={prefs.sort_by} />
+        <ListView view={view} groups={groups} sectioned={view.kind === "list" && prefs.group_by === "section"} sort={prefs.sort_by} timedTop={prefs.timed_top} />
       </PaneKey.Provider>
     </>
   );

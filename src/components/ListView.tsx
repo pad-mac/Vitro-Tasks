@@ -1,4 +1,5 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { todayKey } from "../lib/dates";
 import { isMobile } from "../lib/platform";
 import { defaultsForView, type Group, type ViewRef } from "../lib/views";
 import type { SortBy, Task } from "../shared/schema";
@@ -106,10 +107,49 @@ function GroupBlock({ group, view, sectioned, sort, reorder, canAdd }: { group: 
   );
 }
 
-export function ListView({ view, groups, sectioned, sort }: { view: ViewRef; groups: Group[]; sectioned: boolean; sort: SortBy }) {
+/** Today's timed tasks, by time, in a compact block above the rest. */
+function TimedBlock({ tasks, view }: { tasks: Task[]; view: ViewRef }) {
+  const [collapsed, setCollapsed] = useState(false);
+  return (
+    <section className={`group timed-block ${tasks.some((t) => t.end_time && !t.end_date) ? "has-ends" : ""}`}>
+      <header className="group-head">
+        <GroupSelect tasks={tasks} />
+        <button type="button" className={`twist ${collapsed ? "" : "is-open"}`} onClick={() => setCollapsed(!collapsed)} aria-label="Collapse group">
+          <Icon name="chevron" size={12} />
+        </button>
+        <span className="group-label">Scheduled</span>
+        <span className="count">{tasks.length}</span>
+      </header>
+      {!collapsed && (
+        <div className="timed-list">
+          {tasks.map((t) => (
+            <TaskRow key={t.id} task={t} timed showList={view.kind !== "list" || t.list_id !== view.id} />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function ListView({ view, groups: all, sectioned, sort, timedTop }: { view: ViewRef; groups: Group[]; sectioned: boolean; sort: SortBy; timedTop?: boolean }) {
   const addSection = useStore((s) => s.addSection);
   const [adding, setAdding] = useState(false);
-  const total = groups.reduce((n, g) => n + g.tasks.length, 0);
+  // Today with its timed tasks on top: they leave their groups for the block (a group they emptied goes too).
+  const [timed, groups] = useMemo(() => {
+    if (!timedTop || view.kind !== "smart" || view.id !== "today") return [[] as Task[], all];
+    const today = todayKey();
+    const timed = all
+      .flatMap((g) => g.tasks)
+      .filter((t) => !t.ghostOf && t.status === 0 && t.start_time && t.start_date === today)
+      .sort((a, b) => (a.start_time! < b.start_time! ? -1 : a.start_time! > b.start_time! ? 1 : 0));
+    if (!timed.length) return [timed, all];
+    const ids = new Set(timed.map((t) => t.id));
+    const rest = all
+      .map((g) => (g.tasks.some((t) => ids.has(t.id)) ? { ...g, tasks: g.tasks.filter((t) => !ids.has(t.id)) } : g))
+      .filter((g, i) => g.tasks.length || !all[i].tasks.length);
+    return [timed, rest];
+  }, [all, timedTop, view]);
+  const total = groups.reduce((n, g) => n + g.tasks.length, 0) + timed.length;
   
   const completedView = view.kind === "smart" && view.id === "completed";
   const selecting = useStore((s) => !!s.selecting);
@@ -117,6 +157,7 @@ export function ListView({ view, groups, sectioned, sort }: { view: ViewRef; gro
     <div className="list-view">
       <div className="list-inner">
         {!completedView && !selecting && <AddBar base={defaultsForView(view)} />}
+        {timed.length > 0 && <TimedBlock tasks={timed} view={view} />}
         {groups.map((g) =>
           g.module ? <ModuleBlock key={g.key} group={g} layout="wide" /> : <GroupBlock key={g.key} group={g} view={view} sectioned={sectioned} sort={sort} reorder={!completedView} canAdd={!completedView && !selecting} />,
         )}

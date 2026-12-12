@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { SubtaskList, useEditorScroll } from "./EditorParts";
 import { NotesEditor } from "./NotesEditor";
-import { withLocation } from "../lib/markdown";
+import { ParsedChips } from "./ParsedChips";
 import { formatDateTime, todayKey } from "../lib/dates";
 import { horizonOverdue } from "../lib/horizon";
-import { matchList, parseQuick } from "../lib/quickparse";
-import { dateForRule } from "./RepeatPicker";
+import { hasTokens, parseQuick, quickPatch } from "../lib/quickparse";
 import { PRIORITY_LABELS, subtasksOf } from "../lib/views";
 import type { Task } from "../shared/schema";
 import { useStore } from "../store";
@@ -17,14 +16,26 @@ import { hasLink } from "../lib/rich";
  * A draft belongs to the task it was started for: it saves through `save(thatTaskId, text)`
  * and is never shown or saved for another task (switching tasks saves it to its own first).
  */
-export function useDraft(value: string, taskId: string, save: (id: string, v: string) => void) {
+export function useDraft(
+  value: string,
+  taskId: string,
+  save: (id: string, v: string) => void,
+  /**
+   * Called once writing ends (blur, Enter, leaving) with the text and the text writing
+   * started from; may take it over (and save it itself) by returning the text to show instead.
+   */
+  commit?: (id: string, text: string, origin: string) => string | null,
+) {
   // `base`: the task's text when the draft last matched it (a draft equal to it has nothing to save).
-  const [draft, setDraft] = useState({ id: taskId, text: value, base: value });
+  // `origin`: the text when writing started.
+  const [draft, setDraft] = useState({ id: taskId, text: value, base: value, origin: value });
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const latest = useRef(draft);
   latest.current = draft;
   const saveRef = useRef(save);
   saveRef.current = save;
+  const commitRef = useRef(commit);
+  commitRef.current = commit;
   const flush = () => {
     clearTimeout(timer.current);
     const d = latest.current;
@@ -33,22 +44,34 @@ export function useDraft(value: string, taskId: string, save: (id: string, v: st
     latest.current = { ...d, base: d.text };
     setDraft((x) => (x.id === d.id ? { ...x, base: d.text } : x));
   };
+  /** Writing ended: the commit step may take the text over, else it is saved as it is. */
+  const finish = () => {
+    const d = latest.current;
+    const fn = commitRef.current;
+    const taken = fn && d.text !== d.origin ? fn(d.id, d.text, d.origin) : null;
+    if (taken === null) flush();
+    else clearTimeout(timer.current);
+    const text = taken ?? latest.current.text;
+    const next = { ...latest.current, text, base: taken === null ? latest.current.base : text, origin: text };
+    latest.current = next;
+    setDraft((x) => (x.id === d.id ? next : x));
+  };
   // Another task: what was typed goes to the task it was typed for, then the new text loads.
   useEffect(() => {
     if (latest.current.id === taskId) return;
-    flush();
-    const next = { id: taskId, text: value, base: value };
+    finish();
+    const next = { id: taskId, text: value, base: value, origin: value };
     latest.current = next;
     setDraft(next);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [taskId]);
   // Leaving: what was typed is kept.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => () => flush(), []);
+  useEffect(() => () => finish(), []);
   // Pick up changes made elsewhere (sync, quick add) while not typing.
   useEffect(() => {
     if (latest.current.id !== taskId || document.activeElement?.getAttribute("data-draft") === taskId) return;
-    const next = { id: taskId, text: value, base: value };
+    const next = { id: taskId, text: value, base: value, origin: value };
     latest.current = next;
     setDraft(next);
   }, [value, taskId]);
@@ -58,15 +81,65 @@ export function useDraft(value: string, taskId: string, save: (id: string, v: st
     value: mine ? draft.text : value,
     "data-draft": taskId,
     onChange: (e: { target: { value: string } }) => {
-      const cur = latest.current.id === taskId ? latest.current : { id: taskId, text: value, base: value };
+      const cur = latest.current.id === taskId ? latest.current : { id: taskId, text: value, base: value, origin: value };
       const next = { ...cur, text: e.target.value };
       latest.current = next;
       setDraft(next);
       clearTimeout(timer.current);
       timer.current = setTimeout(flush, 500);
     },
-    onBlur: flush,
+    onBlur: finish,
   };
+}
+
+/** Words that lead into a date, time or repeat: typed after them, they are read together. */
+const LEADS = new Set([
+  "at", "on", "am", "um", "by", "due", "bis", "in", "next", "this", "for", "für", "every", "jeden", "jede", "jedes", "alle",
+  "from", "von", "to", "-", "–", "nächsten", "nächste", "nächster", "diese", "diesen", "kommenden", "kommende", "the", "of", "der", "dieser", "fällig", "gegen", "ab", "until",
+]);
+
+/**
+ * What was typed into a title since writing started: the words between the
+ * ones it shares with `origin` at the start and at the end (with the leading
+ * words in front that belong to a date: "at", "next", …).
+ */
+export function typedPart(origin: string, text: string): { before: string; typed: string; after: string } | null {
+  const a = origin.trim().split(/\s+/).filter(Boolean);
+  const b = text.trim().split(/\s+/).filter(Boolean);
+  let pre = 0;
+  while (pre < a.length && pre < b.length && a[pre] === b[pre]) pre++;
+  let post = 0;
+  while (post < a.length - pre && post < b.length - pre && a[a.length - 1 - post] === b[b.length - 1 - post]) post++;
+  if (pre + post >= b.length) return null;
+  while (pre > 0 && LEADS.has(b[pre - 1].toLowerCase())) pre--;
+  return { before: b.slice(0, pre).join(" "), typed: b.slice(pre, b.length - post).join(" "), after: b.slice(b.length - post).join(" ") };
+}
+
+/**
+ * The editor's title, once writing ends: what was typed into it is read as in
+ * the quick add (dates, times, ^deadline, !priority, #list, at place, repeats).
+ * Words already in the title before stay as they are. Returns the title without
+ * the recognised words, or null when there were none.
+ */
+export function commitTitle(id: string, text: string, origin: string): string | null {
+  const st = useStore.getState();
+  const t = st.tasks.find((x) => x.id === id);
+  const part = t && typedPart(origin, text);
+  if (!t || !part) return null;
+  const p = parseQuick(part.typed);
+  if (!hasTokens(p)) return null;
+  const title = [part.before, p.title, part.after].filter(Boolean).join(" ");
+  if (!title) return null;
+  const next = quickPatch({ ...p, title }, t, st.lists, st.sections) as Record<string, unknown>;
+  // A subtask goes with its parent: no list or section of its own.
+  if (t.parent_id) {
+    delete next.list_id;
+    delete next.section_id;
+  }
+  const patch: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(next)) if (k !== "id" && v !== (t as unknown as Record<string, unknown>)[k]) patch[k] = v;
+  void st.updateTask(id, patch as Partial<Task>);
+  return title;
 }
 
 function autoGrow(el: HTMLTextAreaElement | null) {
@@ -217,7 +290,7 @@ function TaskEditor({ task, variant, full }: { task: Task; variant: "pane" | "po
   const today = todayKey();
 
   // Each saves to the task its draft was made for (the id comes with the draft, not from this render).
-  const title = useDraft(task.title, task.id, (id, v) => void update(id, { title: v }));
+  const title = useDraft(task.title, task.id, (id, v) => void update(id, { title: v }), commitTitle);
   const notes = useDraft(task.notes, task.id, (id, v) => void update(id, { notes: v }));
   const bodyRef = useRef<HTMLDivElement>(null);
   useEditorScroll(bodyRef);
@@ -404,6 +477,7 @@ export function Composer() {
   const close = useStore((s) => s.closeComposer);
   const addTask = useStore((s) => s.addTask);
   const lists = useStore((s) => s.lists);
+  const sections = useStore((s) => s.sections);
   const [draft, setDraft] = useState<Partial<Task>>({});
   const [title, setTitle] = useState("");
   useEffect(() => {
@@ -414,21 +488,12 @@ export function Composer() {
   const [shown, closing] = usePresence(composer);
   if (!shown) return null;
   const today = todayKey();
-  const d = { ...shown.base, ...draft };
+  // What the title says (a time, a day, a priority …) shows at once in the card and wins over what was dragged.
+  const parsed = parseQuick(title);
+  const d = quickPatch(parsed, { ...shown.base, ...draft }, lists, sections, today);
   const create = () => {
-    const p = parseQuick(title);
-    if (!p.title) return close();
-    const list = matchList(p.listQuery, lists);
-    void addTask({
-      ...d,
-      title: p.title,
-      ...(p.priority ? { priority: p.priority } : {}),
-      ...(p.deadline_date ? { deadline_date: p.deadline_date, deadline_time: p.deadline_time } : {}),
-      ...(p.start_time && !d.start_time ? { start_time: p.start_time } : {}),
-      ...(p.repeat ? { repeat: p.repeat, start_date: dateForRule(p.repeat, d.start_date ?? null) } : {}),
-      ...(list ? { list_id: list.id } : {}),
-      ...(p.location ? { notes: withLocation(d.notes, p.location) } : {}),
-    });
+    if (!parsed.title) return close();
+    void addTask(d);
     close();
   };
   const range =
@@ -462,6 +527,11 @@ export function Composer() {
               if (e.key === "Enter") create();
             }}
           />
+          {(parsed.repeat || parsed.location || parsed.sectionQuery) && (
+            <div className="composer-chips">
+              <ParsedChips value={title} extrasOnly />
+            </div>
+          )}
         </div>
         <footer className="detail-foot">
           <ListPicker listId={d.list_id ?? null} onPick={(id) => setDraft({ ...draft, list_id: id })} />

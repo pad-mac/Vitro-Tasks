@@ -233,6 +233,40 @@ fn take_opened_urls(state: tauri::State<'_, OpenedUrls>) -> Vec<String> {
     state.0.lock().map(|mut urls| std::mem::take(&mut *urls)).unwrap_or_default()
 }
 
+/// Calendar files (.ics) the app was opened with (Windows: "Open with", or the
+/// app as the default for .ics), kept until the page takes them, as {name, text}.
+#[derive(Default)]
+struct OpenedFiles(std::sync::Mutex<Vec<serde_json::Value>>);
+
+#[tauri::command]
+fn take_opened_files(state: tauri::State<'_, OpenedFiles>) -> Vec<serde_json::Value> {
+    state.0.lock().map(|mut files| std::mem::take(&mut *files)).unwrap_or_default()
+}
+
+/// The calendar files among a launch's arguments (the first is the program itself), read.
+#[cfg(desktop)]
+fn calendar_files(args: &[String], cwd: &std::path::Path) -> Vec<serde_json::Value> {
+    let mut out = Vec::new();
+    for arg in args.iter().skip(1) {
+        let path = std::path::Path::new(arg);
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        if !matches!(ext.as_str(), "ics" | "ical" | "icalendar" | "ifb") {
+            continue;
+        }
+        let path = if path.is_absolute() { path.to_path_buf() } else { cwd.join(path) };
+        // A calendar file is text; anything this big is not one.
+        let Ok(meta) = std::fs::metadata(&path) else { continue };
+        if meta.len() > 20 * 1024 * 1024 {
+            continue;
+        }
+        if let Ok(bytes) = std::fs::read(&path) {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            out.push(serde_json::json!({ "name": name, "text": String::from_utf8_lossy(&bytes) }));
+        }
+    }
+    out
+}
+
 #[tauri::command]
 fn show_main_window(app: AppHandle) {
     #[cfg(desktop)]
@@ -247,8 +281,17 @@ pub fn run() {
     // Must be the first plugin: a second launch only focuses the running app.
     #[cfg(desktop)]
     let builder = builder
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
             desktop::show_main(app);
+            // Opened again with a calendar file: the running app takes it.
+            let files = calendar_files(&args, std::path::Path::new(&cwd));
+            if !files.is_empty() {
+                use tauri::{Emitter, Manager};
+                if let Ok(mut pending) = app.state::<OpenedFiles>().0.lock() {
+                    pending.extend(files);
+                }
+                let _ = app.emit("vitro:files", ());
+            }
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(desktop::Registered::default())
@@ -263,16 +306,29 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(OpenedUrls::default())
+        .manage(OpenedFiles::default())
         .invoke_handler(tauri::generate_handler![
             set_quick_add_shortcut,
             set_show_shortcut,
             show_main_window,
             take_opened_urls,
+            take_opened_files,
             write_text_file
         ])
         .setup(|app| {
             #[cfg(desktop)]
             desktop::setup(app)?;
+            // Started with a calendar file: it waits for the page.
+            #[cfg(desktop)]
+            {
+                use tauri::Manager;
+                let args: Vec<String> = std::env::args().collect();
+                let cwd = std::env::current_dir().unwrap_or_default();
+                let files = calendar_files(&args, &cwd);
+                if let Ok(mut pending) = app.state::<OpenedFiles>().0.lock() {
+                    pending.extend(files);
+                }
+            }
             #[cfg(target_os = "ios")]
             ios_setup(app);
             let _ = app;

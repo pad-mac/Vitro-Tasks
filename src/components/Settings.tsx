@@ -9,6 +9,7 @@ import { PALETTES, defaultPalette } from "../lib/palettes";
 import { SMART_VIEWS } from "../lib/views";
 import { SMART_ICONS } from "./Sidebar";
 import { ServersSection } from "./Accounts";
+import { CalendarsSection } from "./Calendars";
 import { Icon, MenuItem, Popover } from "./ui";
 
 
@@ -56,6 +57,7 @@ function DataSection() {
   const exportCsv = useStore((s) => s.exportCsv);
   const importCsv = useStore((s) => s.importCsv);
   const importTickTick = useStore((s) => s.importTickTick);
+  const openIcsFile = useStore((s) => s.openIcsFile);
   const [includeDone, setIncludeDone] = useState(true);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
@@ -144,6 +146,23 @@ function DataSection() {
             if (!isTickTickBackup(text)) throw new Error("This is not a TickTick backup CSV.");
             return summary(await importTickTick(text, includeDone));
           })} />
+        </label>
+      </div>
+      <div className="data-row">
+        <div>
+          <b>Import a calendar file</b>
+          <p className="form-hint">
+            An .ics file (Outlook, Apple Calendar, Google Calendar's export, an invitation): its events and to-dos go into a list you pick. Series keep their repeat,
+            what is over comes in done, and what that list already has is left out.
+          </p>
+        </div>
+        <label className={`btn ${busy ? "is-disabled" : ""}`}>
+          <Icon name="upload" size={14} /> Choose .ics
+          <input type="file" accept=".ics,.ical,.ifb,.icalendar,text/calendar" hidden disabled={busy} onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            if (file) void file.text().then((text) => openIcsFile({ name: file.name, text }));
+          }} />
         </label>
       </div>
       {busy && <p className="form-hint">Working…</p>}
@@ -439,8 +458,9 @@ export function Settings({ onClose }: { onClose: () => void }) {
           </p>
           {!isTauri() && <p className="form-hint">The global shortcut only exists in the desktop app.</p>}
           <p className="form-hint">
-            Syntax in every add field: <code>tomorrow 14:00</code> planned · <code>^fri</code> or <code>^24.12.</code> deadline ·{" "}
-            <code>!high</code> priority · <code>#list</code>
+            Syntax in every add field and in a task's title: <code>tomorrow 3pm</code>, <code>next fri 14:00-15:30</code>, <code>next week</code> planned ·{" "}
+            <code>^fri</code> or <code>by 24.12.</code> deadline · <code>p1</code> (high) to <code>p3</code> priority · <code>#list/section</code> ·{" "}
+            <code>every mon</code> repeat · <code>at Place</code>
           </p>
         </section>
         </>
@@ -483,6 +503,8 @@ export function Settings({ onClose }: { onClose: () => void }) {
         )}
 
         <ServersSection />
+
+        <CalendarsSection />
       </div>
     </div>
   );

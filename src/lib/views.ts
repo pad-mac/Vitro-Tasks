@@ -38,6 +38,8 @@ export interface ViewPrefs {
   view_mode: ViewMode;
   group_by: GroupBy;
   sort_by: SortBy;
+  /** Today: the day's timed tasks in a compact block of their own on top, by time. */
+  timed_top?: boolean;
 }
 
 export const SMART_VIEWS: { id: SmartId; name: string }[] = [

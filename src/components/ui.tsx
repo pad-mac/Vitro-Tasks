@@ -528,8 +528,20 @@ export function Popover({
  * sidebar, and folding here leaves the sidebar as it is. Typing shows the
  * matching lists (with their parents' names); Enter takes the first.
  */
-export function ListChooser({ current, onPick, title }: { current: string | null; onPick: (id: string | null) => void; title?: ReactNode }) {
-  const lists = useStore((s) => s.lists);
+export function ListChooser({
+  current,
+  onPick,
+  title,
+  only,
+}: {
+  current: string | null;
+  onPick: (id: string | null) => void;
+  title?: ReactNode;
+  /** Only the lists of one server (or space); no Inbox then. */
+  only?: string;
+}) {
+  const allLists = useStore((s) => s.lists);
+  const lists = useMemo(() => (only === undefined ? allLists : allLists.filter((l) => (l.origin ?? "") === only)), [allLists, only]);
   const [q, setQ] = useState("");
   // Desktop: typing goes straight into the search (once the menu is in place: a hidden field takes no focus).
   const input = useRef<HTMLInputElement>(null);
@@ -562,7 +574,7 @@ export function ListChooser({ current, onPick, title }: { current: string | null
     }
     return out;
   }, [lists, query, folded]);
-  const inbox = !query || "inbox".includes(query);
+  const inbox = only === undefined && (!query || "inbox".includes(query));
   const fold = (id: string) =>
     setFolded((f) => {
       const n = new Set(f);
